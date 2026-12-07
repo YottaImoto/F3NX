@@ -34,6 +34,7 @@ deko3d.
   every Xenos shader translated ahead of time and a prebuilt cache of shader variants (no compile stutter).
 - **Dynamic resolution**: 540–720p handheld, 720–1080p docked, lowered only when the GPU cannot hold 30 fps.
 - **Frame limit** 30 fps, steady pacing.
+- **Fast loading**: quick transitions between locations (batched, read-ahead file I/O).
 - **Bink videos**, **XMA audio** (decoded frames cached), saves.
 - **Fixes for the Switch**: faces and hair, transparency, VATS that never ended, the title music that kept playing over
   the intro and overlapped when returning to the main menu, the crash at New Game.
@@ -51,7 +52,7 @@ deko3d.
 | Rendering | ✅ Correct picture, faces and hair included |
 | Audio and music | ✅ Works; the title music stops where it should |
 | Performance | ✅ 30 fps most of the time at about stock clocks; ⚠️ some interiors ~20 fps (GPU-bound) |
-| Loading | ⚠️ Loads between locations are slower than on the Xbox 360 |
+| Loading | ✅ Fast transitions between locations |
 | Title updates, DLC | ⚠️ Not tested as separate packages (see below) |
 
 ## 🚀 Performance
