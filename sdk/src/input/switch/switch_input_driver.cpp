@@ -88,6 +88,16 @@ REXCVAR_DEFINE_STRING(input_menu_combo, "A+B+X+Y+L+R", "Input",
 // asura-nx (v1.0.0): while the whole game-menu combo is held, none of its buttons reach the game (a combo with fewer than
 // two of L, R, ZL and ZR, PLUS+MINUS for example, reached it while it opened the menu). false: only blur-nx's shoulder
 // rule below, as before.
+// f3-nx 1.0.0 (the user: the log console opened on L+R+Down, and the other SDK windows sit on the same buttons as
+// Ultrahand's overlay): the SDK's own windows on L+R+D-pad (debug overlay, settings, log console, achievements) and
+// the GPU A/B lap on L+R+ZL are for development; off for players. The game menu (input_menu_combo), the controller
+// applet (L+R+ZR) and the achievements list on ZL+ZR+Right stay.
+REXCVAR_DEFINE_BOOL(input_sdk_menu_shortcuts, false, "Input",
+                    "L+R+Up/Right/Down/Left open the SDK's debug overlay, settings, log console and achievements, and "
+                    "L+R+ZL the GPU A/B test lap (development). false: those buttons reach the game only (the "
+                    "achievements stay on ZL+ZR+Right). Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(asura_input_menu_combo_whole_hidden, true, "Input",
                     "While every button of input_menu_combo is held, none of them reach the game (asura-nx). false: "
                     "only the shoulder rule (two or more of L, R, ZL, ZR held first), as before. Read at start")
@@ -1231,6 +1241,8 @@ extern "C" void RexSwitchPerfToggleAb(void);
  *   L + R + Down  -> log console
  *   L + R + Left  -> achievements
  *   L + R + ZL    -> GPU A/B test lap (for measuring, not for playing)
+ *   (f3-nx 1.0.0: the five above only with input_sdk_menu_shortcuts = true; off for players)
+ *   ZL + ZR + Right -> achievements (f3-nx 1.0.0, always)
  *   L + R + right stick -> moves the debug overlay if it is open
  *                          (its position is saved; see Poll and debug_overlay.cpp)
  *
@@ -1265,9 +1277,10 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   };
 
   const bool modifier = (held & kModifier) == kModifier;
+  static const bool sdk_menus = REXCVAR_GET(input_sdk_menu_shortcuts);  // f3-nx 1.0.0: off for players
   for (size_t i = 0; i < std::size(kShortcuts); ++i) {
     const uint64_t bit = uint64_t(1) << i;
-    const bool now = modifier && (held & kShortcuts[i].button) != 0 &&
+    const bool now = sdk_menus && modifier && (held & kShortcuts[i].button) != 0 &&
                      !game_menus(kModifier | kShortcuts[i].button);  // port 423
     const bool before = (slot.menu_shortcuts & bit) != 0;
     if (now && !before) {
@@ -1289,6 +1302,30 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
       REXLOG_INFO("menu shortcut: {}", rex::ui::VirtualKeyToString(vk));
     }
     slot.menu_shortcuts = now ? (slot.menu_shortcuts | bit) : (slot.menu_shortcuts & ~bit);
+  }
+
+  /*
+   * f3-nx 1.0.0 (the user): the achievements list stays for players, on ZL+ZR+Right (the F7 bind, as L+R+Left was;
+   * clear of Ultrahand's ZL+ZR+Down). Once per press; the buttons still reach the game.
+   */
+  {
+    const uint64_t kBitAchievements = uint64_t(1) << 21;  // a bit no other shortcut uses
+    constexpr uint64_t kAchievements = HidNpadButton_ZL | HidNpadButton_ZR | HidNpadButton_Right;
+    const bool now = (held & kAchievements) == kAchievements && !game_menus(kAchievements);
+    const bool before = (slot.menu_shortcuts & kBitAchievements) != 0;
+    if (now && !before) {
+      auto press = [] {
+        rex::ui::KeyEvent keystroke(nullptr, rex::ui::VirtualKey::kF7, 1, false, false, false, false, false);
+        rex::ui::ProcessKeyEvent(keystroke);
+      };
+      rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);
+      if (!window || !window->app_context().CallInUIThread(press)) {
+        press();
+      }
+      REXLOG_INFO("menu shortcut: achievements (ZL+ZR+Right)");
+    }
+    slot.menu_shortcuts =
+        now ? (slot.menu_shortcuts | kBitAchievements) : (slot.menu_shortcuts & ~kBitAchievements);
   }
 
   /*
@@ -1323,6 +1360,8 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
     slot.trigger_seen = 0;
     if (game_menus(kModifier | seen)) {  // port 423
       REXLOG_INFO("menu shortcut: none (L+R and the triggers held are in input_menu_combo: the game menu's)");
+    } else if (seen == HidNpadButton_ZL && !sdk_menus) {
+      // f3-nx 1.0.0: the A/B lap is a development tool (input_sdk_menu_shortcuts); L+R+ZL goes to the game.
     } else if (seen == HidNpadButton_ZL) {
       RexSwitchPerfToggleAb();
       REXLOG_INFO("menu shortcut: GPU A/B tests");

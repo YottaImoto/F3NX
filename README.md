@@ -16,7 +16,7 @@ deko3d.
 ![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Status](https://img.shields.io/badge/status-playable-brightgreen)
 
-[Features](#-features) · [Status](#-status) · [Performance](#-performance) · [Your copy of the game](#-your-copy-of-the-game) · [Installing](#-installing) · [Building](#%EF%B8%8F-building) · [Credits](#-credits) · [Legal](#%EF%B8%8F-legal)
+[Features](#-features) · [Status](#-status) · [Performance](#-performance) · [Your copy of the game](#-your-copy-of-the-game) · [Installing](#-installing) · [Controls](#-controls) · [Building](#%EF%B8%8F-building) · [Credits](#-credits) · [Legal](#%EF%B8%8F-legal)
 
 </div>
 
@@ -32,7 +32,8 @@ deko3d.
   (devkitA64, libnx), LTO build.
 - **Native renderer**: the game's Direct3D calls drawn by Renut on **deko3d**, the Switch's low-level GPU API, with
   every Xenos shader translated ahead of time and a prebuilt cache of shader variants (no compile stutter).
-- **Dynamic resolution**: 540–720p handheld, 720–1080p docked, lowered only when the GPU cannot hold 30 fps.
+- **Dynamic resolution**: 540–720p, lowered only when the GPU cannot hold 30 fps; docked the same as handheld (the
+  console scales the picture to the TV), since a higher resolution would cost frame rate.
 - **Frame limit** 30 fps, steady pacing.
 - **Fast loading**: quick transitions between locations (batched, read-ahead file I/O).
 - **Bink videos**, **XMA audio** (decoded frames cached), saves.
@@ -106,6 +107,20 @@ sdmc:/switch/f3nx/
 
 Settings in `f3nx.toml`: `banjo_show_fps = true` shows the frame rate; `log_level = "info"` with
 `log_file_writer = true` writes logs to `logs/` for a bug report.
+
+## 🎮 Controls
+
+The game's buttons are those of the Xbox 360 pad, by letter (the Switch's A is the Xbox A; `input_xbox_layout = true`
+in `f3nx.toml` maps them by position instead). Button combinations of the port:
+
+| Buttons | Action |
+| --- | --- |
+| ZL + ZR + Right | Achievements list (the same again closes it) |
+| A + B + X + Y + L + R | The port's menu (settings); + closes it |
+| L + R + ZR | The Switch's controller applet (connect or reorder controllers) |
+
+L + R with the D-pad opens nothing (the development windows of the SDK are off), so system overlays such as
+Ultrahand (ZL + ZR + Down) keep their buttons.
 
 ## 🛠️ Building
 

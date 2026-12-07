@@ -20,7 +20,9 @@ f3_image_check = true
 #   0x3B), the background loader (@828586A0), XAudio2/XMA, untile and the rare background shader compiles.
 asura_switch_ui_thread_off_core0 = true
 switch_thread_cores = "Main XThread=0x1,renut untile=0x6@2,@8286EFB0=0x6@2,@828586A0=0x6@2,@82C1EA48=0x6@2,@8223EF38=0x6@2,XMA Decoder=0x6@2,Audio Worker=0x6@2"
-switch_thread_priorities = "Main XThread=0x30,@8286EFB0=0x34"
+# The game's background loader (@828586A0) at the physics' priority: after a transition the main thread waits for it
+# while it streams the new area in; at its own lowest priority (0x3B) the physics and audio on core 2 kept pushing it back.
+switch_thread_priorities = "Main XThread=0x30,@8286EFB0=0x34,@828586A0=0x34"
 switch_yield_backoff_exempt = "Main XThread"
 
 # Kernel and audio fast paths (less CPU spent on synchronisation and XMA):
@@ -49,15 +51,18 @@ fnv_io_bink_read_ahead = true
 banjo_deko3d_background_compile_share = 20
 fnv_deko3d_split_draws = 0
 
-# Dynamic resolution (540-720p handheld, 720-1080p docked; the variants for it are already in the cache):
+# Resolution: 540-720p, dynamic, in both handheld and docked modes (docked as handheld: a higher resolution costs
+# frame rate; the picture is scaled to the TV). The variants for it are already in the shader cache.
 banjo_renut_smaa_after_ps = ""
 asura_renut_scale_without_composite_list = true
 banjo_renut_dynamic_resolution_handheld = true
 banjo_renut_dynamic_handheld_low = 540
 banjo_renut_dynamic_handheld_high = 720
+banjo_renut_render_height_docked = 720
+banjo_renut_display_height_docked = 720
 banjo_renut_dynamic_resolution_docked = true
-banjo_renut_dynamic_docked_low = 720
-banjo_renut_dynamic_docked_high = 1080
+banjo_renut_dynamic_docked_low = 540
+banjo_renut_dynamic_docked_high = 720
 banjo_renut_dynamic_gpu_ms = 31.0
 
 [input_p1]
