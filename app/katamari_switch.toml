@@ -1,29 +1,29 @@
-# Fallout 3 for Nintendo Switch (f3-nx) 1.0.0 — настройки игрока.
-# Встроены в NRO (app/katamari_switch.toml); этот файл рядом с f3nx.nro их переопределяет.
+# Fallout 3 for Nintendo Switch (F3NX) 1.0.0: player settings.
+# The same settings are built into the NRO (app/katamari_switch.toml); this file next to f3nx.nro overrides them.
 msaa_level = 1
 frame_cap = "30"
 input_xbox_layout = false
-# Счётчик FPS в левом верхнем углу: true — показать.
+# Frame rate counter in the top left corner: true shows it.
 banjo_show_fps = false
 
-# Логи выключены. Для отчёта об ошибке: log_level = "info" и log_file_writer = true (файлы в logs/ рядом с NRO).
+# Logs are off. For a bug report: log_level = "info" and log_file_writer = true (files in logs/ next to the NRO).
 log_level = "off"
 log_file_writer = false
-# Проверка при запуске, что default.xex — та сборка игры, из которой сделан порт (дампы других регионов с тем же
-# кодом подходят). false — пропустить проверку (с другой сборкой игра, скорее всего, упадёт).
+# Check at start that default.xex is the build of the game the port is made from (dumps of other regions with the
+# same code are fine). false skips the check (a different build will most likely crash).
 f3_image_check = true
 
-# Распределение ядер CPU на Switch (3 ядра: 0, 1, 2):
-# - Core 0 (0x1): Main XThread эксклюзивно (приоритет 0x30); UI/ImGui и renut untile вынесены с Core 0;
-# - Core 1 (0x2): renut render (~25–30% ядра);
-# - Core 2 + запас Core 1 (0x6@2): Havok Physics (@8286EFB0, приоритет 0x34 — выше uam compile 0x3B),
-#   фоновый загрузчик (@828586A0), XAudio2/XMA, untile и редкие фоновые компиляции шейдеров.
+# CPU cores on the Switch (3 cores: 0, 1, 2):
+# - core 0 (0x1): the game's main thread only (priority 0x30); UI/ImGui and renut untile moved off core 0;
+# - core 1 (0x2): the renderer (~25-30% of the core);
+# - core 2 plus what core 1 has left (0x6@2): Havok physics (@8286EFB0, priority 0x34, above the shader compiler's
+#   0x3B), the background loader (@828586A0), XAudio2/XMA, untile and the rare background shader compiles.
 asura_switch_ui_thread_off_core0 = true
 switch_thread_cores = "Main XThread=0x1,renut untile=0x6@2,@8286EFB0=0x6@2,@828586A0=0x6@2,@82C1EA48=0x6@2,@8223EF38=0x6@2,XMA Decoder=0x6@2,Audio Worker=0x6@2"
 switch_thread_priorities = "Main XThread=0x30,@8286EFB0=0x34"
 switch_yield_backoff_exempt = "Main XThread"
 
-# Быстрые пути ядра и аудио (снижают накладные расходы синхронизации и XMA на CPU):
+# Kernel and audio fast paths (less CPU spent on synchronisation and XMA):
 kernel_critsec_direct_futex = true
 kernel_handle_lookup_striped = true
 thread_mutant_acquire_fast = true
@@ -31,25 +31,25 @@ audio_xma_kick_without_lock = true
 audio_xma_kick_wake_idle_only = true
 banjo_xma_frame_cache = true
 
-# Отключаем встроенные дефолты базы от Katamari, которые замедляют Fallout 3:
+# Defaults of the base (made for Katamari) that slow Fallout 3 down, turned off:
 banjo_deko3d_kick_submit = false
 banjo_deko3d_eager_kicks = false
 banjo_display_sync = false
 banjo_renut_smaa = false
 
-# I/O и кэширование для быстрых загрузок и переходов между локациями:
+# File I/O and caching for fast loads and transitions between locations:
 masseffect_io_windows_max = 32
 masseffect_io_ranges_min_kb = 32
 fnv_io_bink_read_ahead = true
 
-# Шейдеры и GPU:
-# - deko3d_shaders.bin содержит 2484 предкомпилированных варианта (включая --res-copies для всех масштабов);
-# - background_compile_share = 20, чтобы редкие новые шейдеры не душили Havok на Core 2;
-# - fnv_deko3d_split_draws = 0 (без лишних kickoff и fence_wait).
+# Shaders and GPU:
+# - deko3d_shaders.bin holds 2484 precompiled variants (with copies for every resolution scale);
+# - background_compile_share = 20, so the rare new shader does not starve Havok on core 2;
+# - fnv_deko3d_split_draws = 0 (no extra GPU kicks and fence waits).
 banjo_deko3d_background_compile_share = 20
 fnv_deko3d_split_draws = 0
 
-# Динамическое разрешение (540–720p портатив, 720–1080p док; варианты --res-copies уже в кэше):
+# Dynamic resolution (540-720p handheld, 720-1080p docked; the variants for it are already in the cache):
 banjo_renut_smaa_after_ps = ""
 asura_renut_scale_without_composite_list = true
 banjo_renut_dynamic_resolution_handheld = true
