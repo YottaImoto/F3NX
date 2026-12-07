@@ -56,7 +56,7 @@ deko3d.
 
 ## 🚀 Performance
 
-Handheld, CPU 1020–1224 MHz, GPU 768 MHz, memory 1600 MHz (about stock clocks, no overclock needed):
+Handheld, CPU 1020–1224 MHz, GPU 768 MHz, memory 1600 MHz:
 
 | Scene | fps |
 | --- | --- |
