@@ -1,0 +1,158 @@
+<div align="center">
+
+<img src="docs/icon.png" alt="Fallout 3" width="256">
+
+# F3NX
+
+### Xbox 360 static recompilation of Fallout 3 for Nintendo Switch
+
+The Xbox 360 release of **Fallout 3**, lifted instruction by instruction to C++ with
+[ReXGlue](https://github.com/rexglue/rexglue-sdk) and running natively on the Switch, drawn by the Renut renderer on
+deko3d.
+
+![Switch](https://img.shields.io/badge/Nintendo%20Switch-homebrew-E60012?logo=nintendoswitch&logoColor=white)
+![Xbox 360](https://img.shields.io/badge/Xbox%20360-recompiled-107C10?logo=xbox&logoColor=white)
+![deko3d](https://img.shields.io/badge/GPU-deko3d-5C2D91)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Status](https://img.shields.io/badge/status-playable-brightgreen)
+
+[Features](#-features) · [Status](#-status) · [Performance](#-performance) · [Your copy of the game](#-your-copy-of-the-game) · [Installing](#-installing) · [Building](#%EF%B8%8F-building) · [Credits](#-credits) · [Legal](#%EF%B8%8F-legal)
+
+</div>
+
+---
+
+> [!IMPORTANT]
+> **No game data is included.** You need your own copy of the Xbox 360 game. The recompiled code and the shader
+> packages are made from it.
+
+## ✨ Features
+
+- **Native code**: the retail executable (`default.xex`) recompiled to AArch64 with ReXGlue on its Switch SDK
+  (devkitA64, libnx), LTO build.
+- **Native renderer**: the game's Direct3D calls drawn by Renut on **deko3d**, the Switch's low-level GPU API, with
+  every Xenos shader translated ahead of time and a prebuilt cache of shader variants (no compile stutter).
+- **Dynamic resolution**: 540–720p handheld, 720–1080p docked, lowered only when the GPU cannot hold 30 fps.
+- **Frame limit** 30 fps, steady pacing.
+- **Bink videos**, **XMA audio** (decoded frames cached), saves.
+- **Fixes for the Switch**: faces and hair, transparency, VATS that never ended, the title music that kept playing over
+  the intro and overlapped when returning to the main menu, the crash at New Game.
+- **Thread layout for three cores**: the game's main thread on a core of its own, the renderer on another, physics,
+  streaming and audio on the third (all in `f3nx.toml`).
+- **Build check**: at start the port checks that your `default.xex` is the build it was recompiled from and says so on
+  screen otherwise, instead of crashing later.
+
+## 📊 Status
+
+| Area | State |
+| --- | --- |
+| Boot, menus, intro video, character creation | ✅ Work on the console |
+| Gameplay | ✅ Playable: the Capital Wasteland, Megaton, VATS, saves and loads |
+| Rendering | ✅ Correct picture, faces and hair included |
+| Audio and music | ✅ Works; the title music stops where it should |
+| Performance | ✅ 30 fps most of the time at about stock clocks; ⚠️ some interiors ~20 fps (GPU-bound) |
+| Loading | ⚠️ Loads between locations are slower than on the Xbox 360 |
+| Title updates, DLC | ⚠️ Not tested as separate packages (see below) |
+
+## 🚀 Performance
+
+Handheld, CPU 1020–1224 MHz, GPU 768 MHz, memory 1600 MHz (about stock clocks, no overclock needed):
+
+| Scene | fps |
+| --- | --- |
+| Outdoors, Megaton | ~30 |
+| Dense interiors (e.g. Craterside Supply) | ~20 |
+
+## 💿 Your copy of the game
+
+The recompiled code is made from one build of the game, and the game's data sections are loaded from your
+`default.xex` at start, so both must be the same build:
+
+| | |
+| --- | --- |
+| Title ID | `425307D5` |
+| Media ID | `66420EB4` (regions NTSC-U and PAL) |
+| Build | 2009-03-27, the patch 1.5 executable |
+
+Dumps of other regions work when their code is the same build: their texts, voices and data files are their own. If
+your copy is a different build, the port tells you so at start (with its media ID) and exits; please
+[open an issue](../../issues) with that media ID, so more builds can be supported. An older disc may match this build
+with its title update's `default.xexp` next to `default.xex`. `f3_image_check = false` in `f3nx.toml` skips the check
+(a different build will most likely crash).
+
+## 📦 Installing
+
+You need a Switch with custom firmware (Atmosphère) and the homebrew menu.
+
+1. Copy the game files from your Xbox 360 copy (`default.xex` and the `Data` folder) to
+   `sdmc:/switch/f3nx/game_root/`.
+2. Put next to it, in `sdmc:/switch/f3nx/`: `f3nx.nro`, `f3nx.toml` (the settings, optional: the same ones are built
+   into the NRO), and the shader caches `deko3d_shaders.bin`, `deko3d_shaders.bin.idx` and `pipeline_list.bin`.
+3. Start **Fallout 3** from the homebrew menu, preferably through a game (title override) for the full memory.
+
+```
+sdmc:/switch/f3nx/
+├── f3nx.nro
+├── f3nx.toml
+├── deko3d_shaders.bin
+├── deko3d_shaders.bin.idx
+├── pipeline_list.bin
+└── game_root/
+    ├── default.xex
+    └── Data/
+```
+
+Settings in `f3nx.toml`: `banjo_show_fps = true` shows the frame rate; `log_level = "info"` with
+`log_file_writer = true` writes logs to `logs/` for a bug report.
+
+## 🛠️ Building
+
+Windows with WSL (Ubuntu), Docker with the `devkitpro/devkita64` image, Python 3, and your own copy of the game.
+
+1. Put `default.xex` in `app/assets/` (the code generator reads it from there, `app/renut_manifest.toml`).
+2. Generate the recompiled code (`tools/codegen.ps1`, then `tools/post_codegen.py`); the code generator also dumps the
+   loaded image to `out/renut_image.bin`.
+3. Build the shader packages: `tools/f3_build_shaders.sh` (XenosRecomp, SPIRV-Cross and the patched `uam`, with the
+   tools in `~/tools` on WSL).
+4. Build the NRO: `bash tools/f3_build_switch.sh` (LTO) or `tools/f3_build_switch_pgo.sh generate|use` (PGO); the NRO
+   is written to `out/f3nx.nro`.
+
+For another build of the game, its own hooks and addresses would be needed; `tools/f3_image_fingerprint.py` makes the
+start-up check's list (`app/src/f3_image_fingerprint.h`) from the dumped image. The renderer, the SDK and the
+techniques are described in [docs/](docs/) ([docs/renut-base-README.md](docs/renut-base-README.md),
+[docs/building.md](docs/building.md)).
+
+## 🙏 Credits
+
+- **Bethesda Game Studios and Bethesda Softworks** — creators of *Fallout 3* (2008). This is an unofficial, fan-made
+  port with no affiliation.
+- **[YottaImoto](https://github.com/YottaImoto)** — this port (`f3-nx`).
+- **[CypherNoodle](https://github.com/CypherNoodle/FNV-NX)** — the Fallout: New Vegas Switch port (`FNV-NX`): fixes for
+  the same Gamebryo engine (faces and hair, textures, UI scale) and the path a Bethesda game on the Switch can take.
+- **[ChanseyIsTheBest](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base)** — `renut_nx_ultimate_base` and the
+  sibling Xbox 360 Switch ports (`banjo-nx`, `katamari-nx`, `sa2-nx`, `sasrt-nx`, `blur-nx`, `kameo-nx`, `halo3-nx`,
+  `vivapinata-nx`, `rr6-nx`, ...).
+- **[BanhMi93P](https://github.com/BanhMi93P)** — `deadpool-nx`: renderer fixes and the frame diagnostics.
+- **[Tom Clay](https://github.com/rexglue/rexglue-sdk)** — the ReXGlue SDK, built on the work of the
+  **[Xenia](https://xenia.jp)** team.
+- **[masterspike52](https://github.com/masterspike52/reNut)** — reNut's Direct3D-level renderer.
+- **[StevensND](https://github.com/StevensND/nfsmw-nx)** — `nfsmw-nx`: the Switch layer of the SDK and profiling tools.
+- **[nebadasSwifty](https://github.com/nebadasSwifty/masseffect-nx)** — `masseffect-nx`.
+- **[cznn999](https://github.com/cznn999/dishonored-nx)** — `dishonored-nx`; **Thorhax** — `mk9-nx`; **VasilkovND** —
+  `ds3-nx`; **LostOdysseyRecomp**; and the other ports whose fixes the base carries (`asura-nx`, `pgr3-nx`,
+  `dmc_devil-nx`, `culdcept-nx`, `Theft4-NX`, ...).
+- **[hedge-dev](https://github.com/hedge-dev/XenosRecomp)** — XenosRecomp, the Xenos shader translator.
+- **[renderbag](https://github.com/renderbag/plume)** — plume; **[fincs](https://github.com/fincs)** —
+  [deko3d](https://github.com/devkitPro/deko3d) and [uam](https://github.com/devkitPro/uam).
+- **[devkitPro](https://devkitpro.org) and [switchbrew](https://github.com/switchbrew/libnx)** — devkitA64 and libnx.
+- The other libraries listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## ⚖️ Legal
+
+Unofficial fan project with no affiliation to Bethesda Softworks, ZeniMax Media, Microsoft or Nintendo. "Fallout" and
+"Fallout 3" are trademarks of their respective owners. You provide your own legally obtained copy of the game; this
+repository contains no game files and no code generated from the game. Running homebrew requires custom firmware,
+which violates Nintendo's terms and can get a console banned.
+
+The code of this repository is under the [GPL-3.0 license](LICENSE), like the ports it builds on; the SDK keeps its
+BSD-3-Clause license. Third-party components and their licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

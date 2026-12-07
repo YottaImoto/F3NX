@@ -1,0 +1,6 @@
+# f3-nx: hand-written native copies (app/src/cpu/hot/banjo_hand_natives.h).
+# Verified against generated PPC disassembly of Fallout 3 (XDK 2.0.7645.0).
+82B48F70 id=82C111C0 exact=r3   # XDK CRT memcpy (r3=dst, r4=src, r5=len; saves r3 at -8(r1))
+82B4A140 id=82C116F0            # XDK CRT memset (r3=dst, r4=val, r5=len)
+822373B0 id=821FE108            # D3DDevice_SetVertexShaderConstantF (first+120, dirty mask +0)
+822372D0 id=821FE230            # D3DDevice_SetPixelShaderConstantF (first+376, dirty mask +8)

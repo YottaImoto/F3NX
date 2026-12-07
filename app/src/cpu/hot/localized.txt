@@ -1,0 +1,5 @@
+# f3-nx: localized native copies carrying hand-written natives (hand.txt).
+82B48F70 XDK CRT memcpy (hand-written native, banjo_hand_natives.h n_82C111C0)
+82B4A140 XDK CRT memset (hand-written native, banjo_hand_natives.h n_82C116F0)
+822373B0 D3DDevice_SetVertexShaderConstantF (hand-written native, banjo_hand_natives.h n_821FE108)
+822372D0 D3DDevice_SetPixelShaderConstantF (hand-written native, banjo_hand_natives.h n_821FE230)

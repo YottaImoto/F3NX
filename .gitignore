@@ -1,0 +1,48 @@
+# f3-nx: only the port's own sources, tools and documentation are tracked. Never the game (default.xex, Data,
+# disc images), anything generated from it (app/generated, the dumped image, shader packages), builds (NRO, ELF),
+# logs or console dumps.
+
+# The game and what is made from it
+/app/assets/
+/app/generated/
+/app/out/
+/out/
+/sdk/out/
+*.xex
+*.xexp
+*.bsa
+*.esm
+*.esp
+*.xma
+*.bik
+renut_image.bin
+default_image.bin
+deko3d_shaders.bin
+deko3d_shaders.bin.idx
+pipeline_list.bin
+*.dksh
+*.pak
+
+# Builds
+build/
+build-*/
+*.nro
+*.nacp
+*.nso
+*.elf
+*.map
+*.o
+*.a
+*.gcda
+*.gcno
+
+# Logs, captures, caches
+logs/
+onswitch/
+*.log
+__pycache__/
+*.pyc
+.vs/
+.vscode/
+.idea/
+*.aps

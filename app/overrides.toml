@@ -1,0 +1,55 @@
+# F3NX (Fallout 3, 425307D5) - function overrides and discovered callbacks.
+
+[functions]
+"0x82C2BEB8" = { size = 8 }  # this-adjuster thunk (addi r3, r3, 4; b 0x82C25DF8), called from 0x82C2D46C
+
+# Indirect function targets discovered by tools/built_ptr_scan.py (qsort comparators & vtable thunks)
+"0x82541D10" = {}
+"0x825B3060" = {}
+"0x8271C740" = {}
+"0x82811608" = { size = 16 }
+"0x82A750B0" = {}
+"0x82A750D8" = {}
+"0x82A75100" = { size = 24 }
+"0x82A75118" = { size = 24 }
+"0x82A75130" = { size = 24 }
+"0x82A75148" = { size = 24 }
+"0x82A75160" = { size = 24 }
+"0x82BB02E8" = { size = 16 }
+"0x82BB02F8" = { size = 16 }
+"0x82BB0308" = { size = 16 }
+"0x82BB0318" = { size = 16 }
+"0x82BB0328" = { size = 16 }
+"0x82BB0338" = { size = 16 }
+"0x82BB0348" = { size = 16 }
+"0x82BB0358" = { size = 16 }
+"0x82BB0368" = { size = 16 }
+"0x82BB0378" = { size = 16 }
+"0x82C99698" = {}
+
+# f3-nx (2026-12-07): virtual functions and thunks that only vtables point at, found after the New Game crash at
+# "Call to invalid or unregistered function at guest address 0x82C27FD8" (vtable 0x82001A38, slot 8): every data word
+# outside the code that holds a code address which is not a registered function start, with registered code pointers
+# around it (a vtable). Exception-scope entries (from 0x8217Cxxx, into the middle of functions) left out. Sizes by a
+# linear sweep to the last blr/bctr/b; the two twins of 0x82C27F90 stop at the middle entry the generator already
+# registered (0x82C27FFC, 0x82C2803C), which their blt reaches as a tail call.
+"0x82871B78" = { size = 8 }    # addi r3,r3,-4 thunk
+"0x8293A398" = { size = 32 }
+"0x82BAFD98" = { size = 16 }   # lwz r11,0(r3) ... bctr thunk
+"0x82BAFE20" = { size = 40 }
+"0x82BAFE98" = { size = 40 }
+"0x82BB02C8" = { size = 32 }
+"0x82C24A58" = { size = 8 }    # addi r3,r3,-4 thunk
+"0x82C27FD8" = { size = 36 }   # vtable 0x82001A38 slot 8 (the crash)
+"0x82C28020" = { size = 28 }   # vtable 0x82001A38 slot 5
+"0x82C2C7E0" = { size = 8 }    # addi r3,r3,-16 thunks
+"0x82C2C808" = { size = 8 }
+"0x82C2C810" = { size = 8 }
+"0x82C2CD00" = { size = 8 }
+"0x82C2D450" = { size = 8 }
+"0x82C2D458" = { size = 8 }
+"0x82C2D460" = { size = 8 }
+"0x82C2D478" = { size = 8 }
+"0x82C2D498" = { size = 8 }
+"0x82D18D50" = { size = 80 }
+"0x82D52960" = { size = 44 }

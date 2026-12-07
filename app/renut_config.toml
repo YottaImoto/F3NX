@@ -1,0 +1,38 @@
+# F3NX (Fallout 3, title 425307D5, XDK 2.0.7645.0) - ReXGlue codegen configuration.
+# Keeps renut_nx_ultimate_base internal target name "renut" so CMake, post-codegen passes and renderer glue work unchanged.
+
+includes = [
+  "config/renut_funcs.toml",
+  "config/renut_hooks.toml",
+  "overrides.toml",
+]
+
+# Safe optimised codegen keys (no per-game address audit required):
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+fp_moves_modeless = true
+
+# Diet codegen (audited with tools/read_before_write.py --noreturn=82B4E150):
+# Eliminates 41,784 __savegprlr/__restgprlr/__savefpr/__restfpr helper calls and ctx.lr call-site stores.
+# Keeps v64-v127 in ctx (only ~40 funcs touch them; avoids codec/Bink cross-call register assumptions).
+non_volatile_as_local = true
+non_volatile_as_local_keep = ["v64-v127"]
+elide_lr_stores = true
+
+# Fallout 3 RUS (425307D5, XDK 2.0.7645.0) CRT setjmp / longjmp:
+setjmp_address = 0x82B4E570
+longjmp_address = 0x82B4E150
