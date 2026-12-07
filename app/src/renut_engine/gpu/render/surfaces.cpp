@@ -1039,6 +1039,32 @@ REXCVAR_DEFINE_BOOL(sasrt_dynamic_up_memory, true, "SASRT/Graphics",
                     "targets free above sasrt_memory_low_mb (the 3D's set now times the pixel ratio)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// f3-nx 1.0.0 (the user: "fps rises slowly, as if the resolution changes slowly"): a frame over the budget waited 5 s
+// after the last change before the height went down, and went down only to the height predicted to just fit (the
+// pixel ratio's prediction is optimistic: often over again, another 5 s). Both settable now.
+REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_down_s, 5.0, "Nuts&Bolts/Graphics",
+                      "banjo_renut_dynamic_resolution: seconds since the last change before a frame time over the "
+                      "budget takes the height down (0.5 to 60)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_down_to_room, false, "Nuts&Bolts/Graphics",
+                    "banjo_renut_dynamic_resolution: a step down goes to the highest height predicted under the step-up "
+                    "limit (the budget less sasrt_dynamic_up_room_ms), not under the budget itself: one step down "
+                    "instead of two, and no step straight back up")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// f3-nx 1.0.1 (the user: "faster"): the moving average's weight of a new frame (0.06: about half a second to follow a
+// change of scene at 30 fps; 0.15: about a fifth).
+REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_average_weight, 0.06, "Nuts&Bolts/Graphics",
+                      "banjo_renut_dynamic_resolution: the weight of each frame's GPU time in the moving average the "
+                      "height is chosen by (0.01 to 0.5; higher follows a change of scene sooner)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+double DynamicDownSeconds() {
+  static const double seconds = std::clamp(double(REXCVAR_GET(banjo_renut_dynamic_down_s)), 0.5, 60.0);
+  return seconds;
+}
+}  // namespace
+
 void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   const int mode = g_dynamic_docked ? 1 : 0;
   const int count = g_dynamic_active.load(std::memory_order_relaxed);  // rr6-nx (2026-11-22): 0 while its switch is off
@@ -1052,7 +1078,8 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   static std::chrono::steady_clock::time_point last_change = std::chrono::steady_clock::now();
   static std::chrono::steady_clock::time_point fits_since = last_change;
   static int last_mode = mode;
-  average = average > 0.0 ? average * 0.94 + gpu_ms * 0.06 : gpu_ms;
+  static const double weight = std::clamp(double(REXCVAR_GET(banjo_renut_dynamic_average_weight)), 0.01, 0.5);
+  average = average > 0.0 ? average * (1.0 - weight) + gpu_ms * weight : gpu_ms;
   const auto now = std::chrono::steady_clock::now();
   if (mode != last_mode) {  // a change of mode starts again at its 720 end (see above): its own hold
     last_mode = mode;
@@ -1094,10 +1121,12 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   } else if (step > 0 && banjo::renut_gpu::MemoryCritical() &&
              (since >= 2.0 || g_dynamic_emergency_step.exchange(false, std::memory_order_relaxed))) {
     next = step - 1;  // sasrt-nx (2026-11-09, sasrt_memory_governor; port 58): a smaller set of targets for the heap
-  } else if (step > 0 && since >= 5.0 && average > budget) {
+  } else if (step > 0 && since >= DynamicDownSeconds() && average > budget) {
+    static const bool down_to_room = REXCVAR_GET(banjo_renut_dynamic_down_to_room);
+    const double down_limit = down_to_room ? up_limit : budget;
     next = 0;
     for (int s = step - 1; s >= 0; --s) {
-      if (predicted(s) <= budget) {
+      if (predicted(s) <= down_limit) {
         next = s;
         break;
       }

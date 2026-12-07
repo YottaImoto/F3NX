@@ -27,6 +27,7 @@
 // ilomilo-nx (2026-11-25): ilomilo_physical_census
 #include <chrono>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -51,6 +52,8 @@
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/backend/video.h"
+#include "renut_engine/gpu/backend/queued.h"  // f3-nx 1.0.0: FlushDeferredVertices (the save thumbnails)
+#include "renut_engine/gpu/guest/callbacks.h"  // f3-nx 1.0.0: RunReadyCallbacks
 
 using namespace renut::gpu;
 
@@ -779,12 +782,119 @@ u32 D3DIndexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 flags
   return LockResource(buffer, 0, base, 0, base, LoadU32(buffer + 0x1C), flags | 2);
 }
 
+// f3-nx 1.0.0 (the user: "the picture in the save window is broken"): Fallout 3 resolves the frame into its "Screenshot
+// RT" texture (sub_825C9AC8) and locks the texture's surface (D3DSurface_LockRect, flags 0) to read the pixels on the CPU:
+// the save's thumbnail and the BMP of bOutputSaveGameScreenshot. Renut keeps a resolve on the host, so the CPU read what
+// the memory held before (the thumbnails were noise). A lock of the base level of a texture a resolve has written now
+// reads its texels back into guest memory first (ReadResolvedTextureLocked, after the work queued before the lock), in
+// the texture's layout (tiled or linear) and byte order. The other textures' locks (the loads' uploads) do not reach the
+// render thread: only the addresses resolves wrote are looked at (MaybeResolvedTextureVa).
+// f3-nx 1.0.1: off by default. The 1.0.1 test still showed noise, and objects in the saloon floated after the
+// autosaves (a write to the wrong guest memory would do both); the locks are logged below to find the thumbnail's path.
+REXCVAR_DEFINE_BOOL(f3_resolve_lock_readback, false, "F3",
+                    "A CPU lock of a texture a resolve has written reads the resolved image back into guest memory "
+                    "first, where the game reads it (Fallout 3's save thumbnails; experimental)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+void ReadBackResolvedForLock(u32 texture, u32 flags) {
+  static const bool on = REXCVAR_GET(f3_resolve_lock_readback);
+  const auto *header = GuestPtr<const d3d::BaseTexture>(texture);
+  if (!header || FormatBitsPerPixel(LoadU32(texture + 0x20)) != 32)
+    return;
+  const TextureFetch fetch = TextureFetch::FromHeader(header->Format);
+  if (fetch.Dimension() != TextureDimension::Tex2D)
+    return;
+  u32 width = 0, height = 0, depth = 0;
+  fetch.Size(width, height, depth);
+  const TextureLevelLayout layout = GetTextureLevelLayout(fetch, 0);
+  const bool resolved = MaybeResolvedTextureVa(texture);
+  // f3-nx 1.0.1: the locks of 32-bit 2D textures of a thumbnail's size or more (the loads' textures are mostly
+  // compressed), to see which the save locks and whether a resolve wrote it.
+  if (width >= 128 && height >= 64) {
+    static std::atomic<uint32_t> seen{0};
+    if (seen.fetch_add(1, std::memory_order_relaxed) < 48)
+      RGPU_INFO("[f3] lock of a 32-bit texture {:08X}: {}x{}, format {}, {}, pitch {}, endian {}, data {:08X}, flags "
+                "{:X}, resolved {}, readback {}", texture, width, height, u32(fetch.Format()),
+                fetch.Tiled() ? "tiled" : "linear", layout.pitch_texels, fetch.Endian(),
+                (layout.page << 12) + layout.offset, flags, resolved ? "yes" : "no", on ? "on" : "off");
+  }
+  if (!on || !resolved)
+    return;
+  if (!width || !height || width > 2048 || height > 2048)
+    return;
+  if (layout.in_tail || !layout.pitch_texels)
+    return;
+  auto *dest = GuestPhysicalPtr<u8>((layout.page << 12) + layout.offset);
+  auto &s = State();
+  const u32 device = native::GlobalDevice();
+  if (!dest || !s.host_ready || s.shutting_down.load(std::memory_order_acquire) ||
+      (device && IsRecordingCommandBuffer(device)))
+    return;
+  // After the draws and the resolve queued before the lock.
+  if (device)
+    FlushDeferredVertices(device);
+  RunReadyCallbacks();
+  struct Readback {
+    u32 texture = 0, width = 0, height = 0;
+    std::vector<u32> words;
+    bool done = false;
+  };
+  auto readback = std::make_shared<Readback>();
+  readback->texture = texture;
+  readback->width = width;
+  readback->height = height;
+  render_thread::Queue([readback] {
+    readback->done =
+        ReadResolvedTextureLocked(readback->texture, readback->width, readback->height, readback->words);
+  });
+  render_thread::Drain();
+  // Once per resolve: the lock reads it back, and the note goes (its next resolve notes it again; a texture freed and
+  // its address reused is not read back for a resolve of the old one).
+  ForgetResolvedTextureVa(texture);
+  if (!readback->done) {
+    static std::atomic<uint32_t> failed{0};
+    if (failed.fetch_add(1, std::memory_order_relaxed) < 8)
+      RGPU_INFO("[f3] resolved texture {:08X} ({}x{}) NOT read back: no readable host texture for it "
+                "(f3_resolve_lock_readback)", texture, width, height);
+    return;
+  }
+  // The words are the bytes FF RR GG BB: the guest pixel as an 8in32 texture holds it. The texture's own byte order:
+  // the GPU's value is those bytes reversed, stored back through the endian swap.
+  const u32 endian = fetch.Endian();
+  const bool tiled = fetch.Tiled();
+  for (u32 y = 0; y < readback->height; ++y) {
+    for (u32 x = 0; x < readback->width; ++x) {
+      u32 v = readback->words[size_t(y) * readback->width + x];  // bytes FF RR GG BB in memory
+      if (endian != 2) {
+        v = __builtin_bswap32(v);  // the GPU's value: bytes BB GG RR FF
+        if (endian == 1)
+          v = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);  // 8in16
+        else if (endian == 3)
+          v = (v << 16) | (v >> 16);  // 16in32
+      }
+      const u32 at = tiled ? TiledOffset2D(x, y, layout.pitch_texels, 2) : (y * layout.pitch_texels + x) * 4u;
+      std::memcpy(dest + at, &v, 4);
+    }
+  }
+  static std::atomic<uint32_t> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+    RGPU_INFO("[f3] resolved texture {:08X} read back for a CPU lock: {}x{} ({}, pitch {}, endian {}), first pixel "
+              "{:08X}, middle pixel {:08X} (f3_resolve_lock_readback)", texture, readback->width, readback->height,
+              tiled ? "tiled" : "linear", layout.pitch_texels, endian,
+              readback->words.empty() ? 0u : readback->words[0],
+              readback->words.empty() ? 0u
+                                      : readback->words[size_t(readback->height / 2) * readback->width +
+                                                        readback->width / 2]);
+}
+
 // D3D::LockSurface(D3DBaseTexture*, ArrayIndex, Level, Flags, DWORD *pAddress,
 //     DWORD *pRowPitch, DWORD *pSliceBytes, DWORD *pTailOffset) [0x8263E420]:
 // the row pitch reported is per row of blocks. (The first release had an
 // unused 0 second argument, which TU3's build dropped.)
 void LockSurface(u32 texture, u32 slice, u32 level, u32 flags, u32 &address, u32 &row_pitch,
                  u32 &slice_bytes, u32 &tail_offset) {
+  if (level == 0 && slice == 0)
+    ReadBackResolvedForLock(texture, flags);  // f3-nx 1.0.0 (the save thumbnails)
   const Subresource sub = SubresourceLayout(texture, slice, level);
   const u32 dword1 = LoadU32(texture + 0x20);
   u32 block_width, block_height;

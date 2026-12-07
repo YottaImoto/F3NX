@@ -25170,6 +25170,75 @@ bool ReadRenderTargetLocked(const u8 *device_state, u32 source, u32 &width, u32 
   return read_back;
 }
 
+// f3-nx 1.0.0 (the save thumbnails, the user: "the picture in the save window is broken"): Fallout 3 resolves the frame
+// into its "Screenshot RT" texture and then locks the texture's surface (D3DSurface_LockRect) to read the pixels on the
+// CPU (the thumbnail, a BMP for bOutputSaveGameScreenshot). Renut keeps resolves on the host, so the CPU read whatever the
+// memory held before: noise. Here the resolve destination's texels come back as the guest pixels, ReadRenderTargetLocked's
+// way (target_readback_cs through the texture's raw view: the stored bytes, the guest pixel the average of the host texels
+// it covers at the destination's render scale), each the big-endian word 0xFFRRGGBB. False when 'texture_va' is not a 2D
+// 32-bit colour resolve destination.
+bool ReadResolvedTextureLocked(u32 texture_va, u32 &width, u32 &height, std::vector<u32> &words) {
+  auto &s = State();
+  HostTexture *t = FindHostTextureLocked(texture_va);
+  if (!t || !t->texture || !t->gpu_written || t->dimension != TextureDimension::Tex2D || t->stacked)
+    return false;
+  if (t->host_format != plume::RenderFormat::R8G8B8A8_UNORM && t->host_format != plume::RenderFormat::B8G8R8A8_UNORM)
+    return false;
+  if (!s.target_readback_pipeline || !Video::EnsureCommandListLocked())
+    return false;
+  SyncBound(s);
+  width = std::min(width, t->width);
+  height = std::min(height, t->height);
+  if (!width || !height)
+    return false;
+  const uint32_t slot = RawViewSlotLocked(*t);
+  if (slot == UINT32_MAX)
+    return false;
+  const uint64_t bytes = uint64_t(width) * height * 4;
+  std::unique_ptr<plume::RenderBuffer> output =
+      s.device->createBuffer(plume::RenderBufferDesc::DefaultBuffer(bytes, StorageBufferFlags()));
+  std::unique_ptr<plume::RenderBuffer> readback = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(bytes));
+  std::unique_ptr<plume::RenderDescriptorSet> set = detail::CreateTargetReadbackSet(s);
+  if (!output || !readback || !set)
+    return false;
+  set->setBuffer(0, output.get());
+  TransitionTextureLocked(t, plume::RenderTextureLayout::SHADER_READ);
+  plume::RenderCommandList *cmd = s.command_list;
+  g_bound.framebuffer = nullptr;
+  cmd->barriers(plume::RenderBarrierStage::COMPUTE,
+                plume::RenderBufferBarrier(output.get(), plume::RenderBufferAccess::WRITE));
+  cmd->setComputePipelineLayout(s.target_readback_layout.get());
+  cmd->setPipeline(s.target_readback_pipeline.get());
+  cmd->setComputeDescriptorSet(s.texture_set.get(), 0);
+  cmd->setComputeDescriptorSet(set.get(), 1);
+  TargetReadbackPush push{};
+  push.texture_index = slot;
+  push.width = width;
+  push.height = height;
+  push.scale_numerator = RenderScale::kNumerators[t->scale.code];
+  push.scale_denominator = RenderScale::kDenominators[t->scale.code];
+  cmd->setComputePushConstants(0, &push, 0, sizeof(push));
+  cmd->dispatch((width + 7) / 8, (height + 7) / 8, 1);
+  cmd->barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderBufferBarrier(output.get(), plume::RenderBufferAccess::READ));
+  cmd->copyBufferRegion(plume::RenderBufferReference(readback.get()), plume::RenderBufferReference(output.get()),
+                        bytes);
+  g_bound.pipeline = nullptr;
+  g_bound.layout = false;
+
+  detail::SubmitAndWaitLocked(s);
+  bool read_back = false;
+  if (const auto *data = static_cast<const u32 *>(readback->map())) {
+    words.assign(data, data + size_t(width) * height);
+    readback->unmap();
+    read_back = true;
+  }
+  Video::RetireLocked(std::move(set));
+  Video::RetireLocked(std::move(output));
+  Video::RetireLocked(std::move(readback));
+  return read_back;
+}
+
 bool FrontBufferWrittenLocked(u32 texture_va) {
   const HostTexture *texture = FindHostTextureLocked(texture_va);
   return texture && texture->texture && texture->gpu_written;

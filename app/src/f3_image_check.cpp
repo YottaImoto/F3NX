@@ -42,6 +42,9 @@ namespace {
 namespace fp = f3::image_fingerprint;
 namespace fs = std::filesystem;
 
+// The execution info's version of the recompiled executable (the 2009 patch 1.5).
+constexpr uint32_t kSupportedVersion = 0x00000301;
+
 uint64_t Fnv1a64(const uint8_t *p, size_t n) {
   uint64_t h = 0xCBF29CE484222325ull;
   for (size_t i = 0; i < n; ++i) {
@@ -129,6 +132,14 @@ void Verify(rex::Runtime *runtime) {
                          "build of the game than the port (media ID {:08X}). Try without default.xexp, and please "
                          "report your media ID on GitHub.",
                          F3NX_SUPPORTED_MEDIA_ID);
+  } else if (xex.ok && xex.media_id == F3NX_SUPPORTED_MEDIA_ID && xex.version < kSupportedVersion) {
+    // f3-nx 1.0.1 (a player's report): the same disc's own executable (version 1), without the title update: the same
+    // media ID, so the message above said "different build (66420EB4); made from 66420EB4".
+    screen = fmt::format("Fallout 3 (f3-nx): this default.xex is the disc's own executable (version {:X}), without the "
+                         "title update the port is made from (title update 3, version {:X}). Put the update's "
+                         "default.xexp next to default.xex (the update is a TU_ file in your Xbox 360's Cache), or "
+                         "use a default.xex with the update applied.",
+                         xex.version, kSupportedVersion);
   } else {
     screen = fmt::format("Fallout 3 (f3-nx): this default.xex is a different build of the game (media ID {:08X}); "
                          "the port is made from media ID {:08X}, the 2009 (patch 1.5) executable. An older disc may "

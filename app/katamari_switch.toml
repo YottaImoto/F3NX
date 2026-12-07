@@ -1,4 +1,4 @@
-# Fallout 3 for Nintendo Switch (F3NX) 1.0.0: player settings.
+# Fallout 3 for Nintendo Switch (F3NX) 1.0.1: player settings.
 # The same settings are built into the NRO (app/katamari_switch.toml); this file next to f3nx.nro overrides them.
 msaa_level = 1
 frame_cap = "30"
@@ -12,6 +12,9 @@ log_file_writer = false
 # Check at start that default.xex is the build of the game the port is made from (dumps of other regions with the
 # same code are fine). false skips the check (a different build will most likely crash).
 f3_image_check = true
+# Save thumbnails: the frame the game resolves for them is read back from the GPU when the game locks it (false: the
+# thumbnails show noise).
+f3_resolve_lock_readback = true
 
 # CPU cores on the Switch (3 cores: 0, 1, 2):
 # - core 0 (0x1): the game's main thread only (priority 0x30); UI/ImGui and renut untile moved off core 0;
@@ -51,19 +54,27 @@ fnv_io_bink_read_ahead = true
 banjo_deko3d_background_compile_share = 20
 fnv_deko3d_split_draws = 0
 
-# Resolution: 540-720p, dynamic, in both handheld and docked modes (docked as handheld: a higher resolution costs
-# frame rate; the picture is scaled to the TV). The variants for it are already in the shader cache.
+# Resolution, dynamic: handheld 540-720p; docked 720-900p shown at 1080p (the GPU runs at 768 MHz there; 540p on a TV
+# looked bad, and 1080p cost frame rate). The shaders take any height (the scale is a constant they read).
 banjo_renut_smaa_after_ps = ""
 asura_renut_scale_without_composite_list = true
 banjo_renut_dynamic_resolution_handheld = true
 banjo_renut_dynamic_handheld_low = 540
 banjo_renut_dynamic_handheld_high = 720
-banjo_renut_render_height_docked = 720
-banjo_renut_display_height_docked = 720
+banjo_renut_render_height_docked = 900
+banjo_renut_display_height_docked = 1080
 banjo_renut_dynamic_resolution_docked = true
-banjo_renut_dynamic_docked_low = 540
-banjo_renut_dynamic_docked_high = 720
+banjo_renut_dynamic_docked_low = 720
+banjo_renut_dynamic_docked_high = 900
 banjo_renut_dynamic_gpu_ms = 31.0
+# Quick changes: the GPU's time followed in about 0.2 s (was 0.5 s); down 0.5 s after the last change (was 5 s), and
+# straight to a height with room (not one that just fits, which was often over again: another wait); up after 1 s of
+# room, straight to the highest height with 3 ms of room, not one step a second.
+banjo_renut_dynamic_average_weight = 0.15
+banjo_renut_dynamic_down_s = 0.5
+banjo_renut_dynamic_down_to_room = true
+sasrt_dynamic_up_one_step = false
+sasrt_dynamic_up_room_ms = 3.0
 
 [input_p1]
 a = ""

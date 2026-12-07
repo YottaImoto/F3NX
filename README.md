@@ -13,7 +13,7 @@ deko3d.
 ![Switch](https://img.shields.io/badge/Nintendo%20Switch-homebrew-E60012?logo=nintendoswitch&logoColor=white)
 ![Xbox 360](https://img.shields.io/badge/Xbox%20360-recompiled-107C10?logo=xbox&logoColor=white)
 ![deko3d](https://img.shields.io/badge/GPU-deko3d-5C2D91)
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
 ![Status](https://img.shields.io/badge/status-playable-brightgreen)
 
 [Features](#-features) · [Status](#-status) · [Performance](#-performance) · [Your copy of the game](#-your-copy-of-the-game) · [Installing](#-installing) · [Controls](#-controls) · [Building](#%EF%B8%8F-building) · [Credits](#-credits) · [Legal](#%EF%B8%8F-legal)
@@ -32,11 +32,13 @@ deko3d.
   (devkitA64, libnx), LTO build.
 - **Native renderer**: the game's Direct3D calls drawn by Renut on **deko3d**, the Switch's low-level GPU API, with
   every Xenos shader translated ahead of time and a prebuilt cache of shader variants (no compile stutter).
-- **Dynamic resolution**: 540–720p, lowered only when the GPU cannot hold 30 fps; docked the same as handheld (the
-  console scales the picture to the TV), since a higher resolution would cost frame rate.
+- **Dynamic resolution**: 540–720p handheld, 720–900p docked (shown at 1080p), lowered within half a second when the
+  GPU cannot hold 30 fps and raised again when it has room.
 - **Frame limit** 30 fps, steady pacing.
 - **Fast loading**: quick transitions between locations (batched, read-ahead file I/O).
-- **Bink videos**, **XMA audio** (decoded frames cached), saves.
+- **DLC**: Operation Anchorage, The Pitt, Broken Steel, Point Lookout and Mothership Zeta, read from their Xbox 360
+  packages in place (no install).
+- **Bink videos**, **XMA audio** (decoded frames cached), saves with their thumbnails.
 - **Fixes for the Switch**: faces and hair, transparency, VATS that never ended, the title music that kept playing over
   the intro and overlapped when returning to the main menu, the crash at New Game.
 - **Thread layout for three cores**: the game's main thread on a core of its own, the renderer on another, physics,
@@ -49,12 +51,13 @@ deko3d.
 | Area | State |
 | --- | --- |
 | Boot, menus, intro video, character creation | ✅ Work on the console |
-| Gameplay | ✅ Playable: the Capital Wasteland, Megaton, VATS, saves and loads |
+| Gameplay | ✅ Playable: the Capital Wasteland, Megaton, VATS, saves (with thumbnails) and loads |
 | Rendering | ✅ Correct picture, faces and hair included |
 | Audio and music | ✅ Works; the title music stops where it should |
 | Performance | ✅ 30 fps most of the time at about stock clocks; ⚠️ some interiors ~20 fps (GPU-bound) |
 | Loading | ✅ Fast transitions between locations |
-| Title updates, DLC | ⚠️ Not tested as separate packages (see below) |
+| DLC | ✅ The five DLC load from their packages, their quests start |
+| Title update | ✅ Title update 3's `default.xexp` is applied at start (see below) |
 
 ## 🚀 Performance
 
@@ -74,24 +77,30 @@ The recompiled code is made from one build of the game, and the game's data sect
 | --- | --- |
 | Title ID | `425307D5` |
 | Media ID | `66420EB4` (regions NTSC-U and PAL) |
-| Build | 2009-03-27, the patch 1.5 executable |
+| Build | 2009-03-27, the executable of title update 3 (version `301` in the XEX header) |
 
 Dumps of other regions work when their code is the same build: their texts, voices and data files are their own. If
 your copy is a different build, the port tells you so at start (with its media ID) and exits; please
-[open an issue](../../issues) with that media ID, so more builds can be supported. An older disc may match this build
-with its title update's `default.xexp` next to `default.xex`. `f3_image_check = false` in `f3nx.toml` skips the check
-(a different build will most likely crash).
+[open an issue](../../issues) with that media ID, so more builds can be supported.
+
+A dump of the disc alone has the disc's own executable (version `1`, the same media ID) and is refused: the port needs
+the game's title update 3. Put the update's `default.xexp` next to `default.xex` (the update is a `TU_...` file in the
+Cache of the Xbox 360 that installed it; tools such as Velocity open the package), or use a
+`default.xex` with the update applied. `f3_image_check = false` in `f3nx.toml` skips the check (a different build will
+most likely crash).
 
 ## 📦 Installing
 
 You need a Switch with custom firmware (Atmosphère) and the homebrew menu.
 
-1. Download `F3NX-1.0.0.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
+1. Download `F3NX-1.0.1.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
    `switch/f3nx/` with `f3nx.nro`, `f3nx.toml` (the settings, optional: the same ones are built into the NRO) and the
    shader caches `deko3d_shaders.bin`, `deko3d_shaders.bin.idx` and `pipeline_list.bin`.
 2. Copy the game files from your Xbox 360 copy (`default.xex` and the `Data` folder) to
    `sdmc:/switch/f3nx/game_root/`.
-3. Start **Fallout 3** from the homebrew menu, preferably through a game (title override) for the full memory.
+3. Optional, the DLC: copy the DLC packages from your Xbox 360 (the files in
+   `Content/0000000000000000/425307D5/00000002/`, as they are) to `sdmc:/switch/f3nx/dlc/`.
+4. Start **Fallout 3** from the homebrew menu, preferably through a game (title override) for the full memory.
 
 ```
 sdmc:/switch/f3nx/
@@ -100,8 +109,10 @@ sdmc:/switch/f3nx/
 ├── deko3d_shaders.bin
 ├── deko3d_shaders.bin.idx
 ├── pipeline_list.bin
+├── dlc/            (optional: the DLC packages)
 └── game_root/
     ├── default.xex
+    ├── default.xexp  (only with a disc's own executable: title update 3)
     └── Data/
 ```
 

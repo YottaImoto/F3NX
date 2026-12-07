@@ -1850,6 +1850,7 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
     }
   }
   slot->gpu_written = true;
+  NoteResolvedTextureVa(texture_va);  // f3-nx 1.0.0 (the save thumbnails)
   slot->uploaded = true;
   slot->used_frame = g_frame;
   HostTexture *&entry = g_resolve_targets[fetch.BasePage()];
@@ -2480,6 +2481,52 @@ void FlushTextureFillsLocked() {
                       f.slice_pitch);  // port 171
   }
   g_pending_fills.clear();
+}
+
+// f3-nx 1.0.0 (the save thumbnails): an open-addressed table of the resolve destinations' header addresses (0 empty,
+// 1 a forgotten one). Noted on the game's thread when a resolve is issued (d3d/hooks/draw.cpp) and on the render
+// thread when it is done.
+namespace {
+constexpr u32 kResolvedVaSlots = 1024;
+std::atomic<u32> g_resolved_vas[kResolvedVaSlots];
+u32 ResolvedVaHome(u32 va) { return ((va >> 4) * 2654435761u) & (kResolvedVaSlots - 1); }
+}  // namespace
+void NoteResolvedTextureVa(u32 texture_va) {
+  if (texture_va <= 1)
+    return;
+  for (u32 i = 0, at = ResolvedVaHome(texture_va); i < 16; ++i, at = (at + 1) & (kResolvedVaSlots - 1)) {
+    u32 v = g_resolved_vas[at].load(std::memory_order_relaxed);
+    if (v == texture_va)
+      return;
+    if ((v == 0 || v == 1) && g_resolved_vas[at].compare_exchange_strong(v, texture_va, std::memory_order_relaxed))
+      return;
+    if (v == texture_va)
+      return;
+  }
+  // f3-nx 1.0.1: full along its probe: the home slot's note is replaced (the newest resolve counts; a chain stays
+  // unbroken, as no slot becomes empty), so a long session's new textures are still noted.
+  g_resolved_vas[ResolvedVaHome(texture_va)].store(texture_va, std::memory_order_relaxed);
+}
+bool MaybeResolvedTextureVa(u32 texture_va) {
+  for (u32 i = 0, at = ResolvedVaHome(texture_va); i < 16; ++i, at = (at + 1) & (kResolvedVaSlots - 1)) {
+    const u32 v = g_resolved_vas[at].load(std::memory_order_relaxed);
+    if (v == texture_va)
+      return true;
+    if (v == 0)
+      return false;
+  }
+  return false;
+}
+void ForgetResolvedTextureVa(u32 texture_va) {
+  for (u32 i = 0, at = ResolvedVaHome(texture_va); i < 16; ++i, at = (at + 1) & (kResolvedVaSlots - 1)) {
+    u32 v = g_resolved_vas[at].load(std::memory_order_relaxed);
+    if (v == texture_va) {
+      g_resolved_vas[at].compare_exchange_strong(v, 1u, std::memory_order_relaxed);
+      return;
+    }
+    if (v == 0)
+      return;
+  }
 }
 
 HostTexture *FindHostTextureLocked(u32 texture_va) {
