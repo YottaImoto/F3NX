@@ -231,6 +231,7 @@ set(RENUT_SOURCES
     src/gamer_picture.cpp  # pokersmash-nx (2026-11-25): the gamer picture from a Switch user's icon (keys off here)
     src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
     src/f3_image_check.cpp  # f3-nx 1.0.0: default.xex is the recompiled build (f3_image_fingerprint.h)
+    src/f3_tu3_convert.cpp  # f3-nx 1.0.2: a disc's default.xex (version 1) to title update 3's at load
     src/f3_store_watch.cpp  # f3-nx (2026-12-07): the New Game crash's store watch (F3_STORE_WATCH)
     src/f3_music.cpp  # f3-nx (2026-12-07): music manager trace and the movie hold (f3_music_*)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)
@@ -292,6 +293,18 @@ list(APPEND RENUT_SOURCES icon/app.rc)
     add_executable(renut WIN32 ${RENUT_SOURCES})
 else()
     add_executable(renut ${RENUT_SOURCES})
+endif()
+
+# f3-nx 1.0.2: the disc's executable (version 1) to title update 3's, built into the NRO when the patch is there
+# (tools/f3_make_tu3_patch.py makes out/f3_tu3_patch.bin from your own executables in app/assets/; f3_tu3_convert.cpp).
+set(F3_TU3_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/../out/f3_tu3_patch.bin")
+if(EXISTS "${F3_TU3_PATCH}")
+    set_source_files_properties(src/f3_tu3_convert.cpp PROPERTIES
+        COMPILE_DEFINITIONS "F3_TU3_PATCH_FILE=\"${F3_TU3_PATCH}\""
+        OBJECT_DEPENDS "${F3_TU3_PATCH}")
+    message(STATUS "f3-nx: the disc executable's conversion is built in (${F3_TU3_PATCH})")
+else()
+    message(STATUS "f3-nx: no ${F3_TU3_PATCH}: a disc's default.xex (version 1) will need title update 3's xexp")
 endif()
 
 # Port 193 (TFU-nx's): the build stamp header, rewritten on every build when its text changes (a custom target with no

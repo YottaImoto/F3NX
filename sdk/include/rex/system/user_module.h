@@ -10,6 +10,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <functional>
 #include <string>
 
 #include <rex/system/util/xex2_info.h>
@@ -63,6 +64,11 @@ class UserModule : public XModule {
   uint32_t stack_size() const { return stack_size_; }
 
   X_STATUS LoadFromFile(const std::string_view path);
+  // f3-nx 1.0.2: called by LoadFromFile for an XEX with no patch (.xexp) beside it, between XexModule::Load and
+  // LoadContinue; it may replace the module's header and image (XexModule::ReplaceHeaderAndImage) and returns whether
+  // it did. A title's own build of another version's executable (F3NX: the disc's version 1 to title update 3's).
+  using XexConverter = std::function<bool(rex::runtime::XexModule* module)>;
+  static void SetXexConverter(XexConverter converter);
   X_STATUS LoadFromMemory(const void* addr, const size_t length);
   X_STATUS Unload();
 

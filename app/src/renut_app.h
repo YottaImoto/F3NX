@@ -22,6 +22,7 @@
 #include "profiler/profiler.h"
 #include "profiler/profiler_overlay.h"
 #include "f3_image_check.h"  // f3-nx 1.0.0: the player's default.xex is the recompiled build
+#include "f3_tu3_convert.h"  // f3-nx 1.0.2: a disc's default.xex (version 1) to title update 3's
 #include "game_menu.h"  // blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R, F8)
 #include "shader_prep_screen.h"  // S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
 #include "me/me_native_system.h"
@@ -185,6 +186,7 @@ public:
     // when config.graphics is empty).
     void OnPreSetup(rex::RuntimeConfig& config) override {
         banjo::ApplyMasterSwitches();
+        f3::tu3_convert::Install();  // f3-nx 1.0.2: before the XEX is loaded (Setup, after this)
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
         // (fossilize file on the SD card) duplicates the renderer's pipeline cache file, and on the console its

@@ -921,6 +921,71 @@ int XexModule::ReadPEHeaders() {
   return 0;
 }
 
+bool XexModule::ReplaceHeaderAndImage(const uint8_t* header, size_t header_size,
+                                      const ImageConverter& convert) {
+  if (!loaded_ || finished_load_ || !header || header_size < sizeof(xex2_header) || !convert) {
+    return false;
+  }
+  const auto* new_header = reinterpret_cast<const xex2_header*>(header);
+  if (new_header->magic != (xex_format_ == kFormatXex1 ? kXEX1Signature : kXEX2Signature) ||
+      uint32_t(new_header->header_size) != header_size) {
+    REXLOG_ERROR("XEX header replacement: not an XEX header of this format and size {}", header_size);
+    return false;
+  }
+  const uint32_t security_offset = new_header->security_offset;
+  if (xex_format_ != kFormatXex2 || security_offset + sizeof(xex2_security_info) > header_size) {
+    REXLOG_ERROR("XEX header replacement: security info outside the header");
+    return false;
+  }
+
+  // The new image's size, as image_size() counts it, from the new header's page descriptors.
+  auto heap = memory()->LookupHeap(base_address_);
+  const auto* security = reinterpret_cast<const xex2_security_info*>(header + security_offset);
+  const uint32_t descriptor_count = security->page_descriptor_count;
+  if (security_offset + sizeof(xex2_security_info) + uint64_t(descriptor_count) * sizeof(xex2_page_descriptor) >
+      header_size) {
+    REXLOG_ERROR("XEX header replacement: page descriptors outside the header");
+    return false;
+  }
+  uint64_t new_size = 0;
+  for (uint32_t i = 0; i < descriptor_count; i++) {
+    xex2_page_descriptor desc;
+    desc.value = rex::byte_swap(security->page_descriptors[i].value);
+    new_size += uint64_t(desc.page_count) * heap->page_size();
+  }
+  const uint32_t old_size = image_size();
+  if (!new_size || new_size > 0x10000000) {
+    return false;
+  }
+
+  // The loaded image is read in place (nothing writes guest memory until the conversion has succeeded).
+  const uint8_t* old_image = memory()->TranslateVirtual(base_address_);
+  std::vector<uint8_t> new_image(size_t(new_size), 0);
+  if (!convert(old_image, old_size, new_image.data(), uint32_t(new_size))) {
+    return false;  // nothing changed
+  }
+
+  if (new_size > old_size) {
+    const uint32_t address = base_address_ + old_size;
+    const uint32_t delta = uint32_t(new_size) - old_size;
+    if (!memory()->LookupHeap(address)->AllocFixed(
+            address, delta, 4096, rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
+            rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite)) {
+      REXLOG_ERROR("XEX header replacement: unable to allocate XEX memory at {:08X}-{:08X}", address, delta);
+      return false;  // nothing changed yet
+    }
+  }
+
+  xex_header_mem_.assign(header, header + header_size);
+  ReadSecurityInfo();
+  uint8_t* image = memory()->TranslateVirtual(base_address_);
+  std::memcpy(image, new_image.data(), new_image.size());
+  if (old_size > new_size) {
+    std::memset(image + new_size, 0, old_size - size_t(new_size));
+  }
+  return true;
+}
+
 void XexModule::ReadSecurityInfo() {
   if (xex_format_ == kFormatXex1) {
     const xex1_security_info* xex1_sec_info =

@@ -34,6 +34,15 @@ REXCVAR_DEFINE_BOOL(dmc_update_patch_module_path, true, "Kernel",
 
 namespace rex::system {
 
+namespace {
+UserModule::XexConverter& XexConverterSlot() {
+  static UserModule::XexConverter converter;
+  return converter;
+}
+}  // namespace
+
+void UserModule::SetXexConverter(XexConverter converter) { XexConverterSlot() = std::move(converter); }
+
 UserModule::UserModule(KernelState* kernel_state)
     : XModule(kernel_state, ModuleType::kUserModule) {}
 
@@ -157,6 +166,12 @@ X_STATUS UserModule::LoadFromFile(const std::string_view path) {
 
     if (result) {
       return X_STATUS_UNSUCCESSFUL;
+    }
+  } else if (XexConverterSlot() && XexConverterSlot()(xex_module())) {
+    // f3-nx 1.0.2: the image changed under the function table as a patch's does (above).
+    if (auto* dispatcher = kernel_state_->function_dispatcher()) {
+      const size_t rewritten = dispatcher->RewriteFunctionTable();
+      REXSYS_INFO("XEX converted: {} function table entries written again", rewritten);
     }
   }
 

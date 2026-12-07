@@ -135,8 +135,11 @@ void Verify(rex::Runtime *runtime) {
   } else if (xex.ok && xex.media_id == F3NX_SUPPORTED_MEDIA_ID && xex.version < kSupportedVersion) {
     // f3-nx 1.0.1 (a player's report): the same disc's own executable (version 1), without the title update: the same
     // media ID, so the message above said "different build (66420EB4); made from 66420EB4".
+    // f3-nx 1.0.2: the NRO converts this executable itself (f3_tu3_convert.cpp); here only when that did not apply
+    // (another version 1 image, f3_tu3_convert = false, or an NRO built without the patch).
     screen = fmt::format("Fallout 3 (f3-nx): this default.xex is the disc's own executable (version {:X}), without the "
-                         "title update the port is made from (title update 3, version {:X}). Put the update's "
+                         "title update the port is made from (title update 3, version {:X}), and the port's built-in "
+                         "conversion did not apply to it (the log says why). Put the update's "
                          "default.xexp next to default.xex (the update is a TU_ file in your Xbox 360's Cache), or "
                          "use a default.xex with the update applied.",
                          xex.version, kSupportedVersion);

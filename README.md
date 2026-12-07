@@ -45,6 +45,8 @@ deko3d.
   streaming and audio on the third (all in `f3nx.toml`).
 - **Build check**: at start the port checks that your `default.xex` is the build it was recompiled from and says so on
   screen otherwise, instead of crashing later.
+- **Disc-only dumps**: the disc's own `default.xex` (version 1) is turned into title update 3's at start, so a dump of
+  the disc alone works without the update.
 
 ## 📊 Status
 
@@ -57,7 +59,7 @@ deko3d.
 | Performance | ✅ 30 fps most of the time at about stock clocks; ⚠️ some interiors ~20 fps (GPU-bound) |
 | Loading | ✅ Fast transitions between locations |
 | DLC | ✅ The five DLC load from their packages, their quests start |
-| Title update | ✅ Title update 3's `default.xexp` is applied at start (see below) |
+| Title update | ✅ Built in: the disc's own executable is converted to title update 3's at start (see below) |
 
 ## 🚀 Performance
 
@@ -83,11 +85,12 @@ Dumps of other regions work when their code is the same build: their texts, voic
 your copy is a different build, the port tells you so at start (with its media ID) and exits; please
 [open an issue](../../issues) with that media ID, so more builds can be supported.
 
-A dump of the disc alone has the disc's own executable (version `1`, the same media ID) and is refused: the port needs
-the game's title update 3. Put the update's `default.xexp` next to `default.xex` (the update is a `TU_...` file in the
-Cache of the Xbox 360 that installed it; tools such as Velocity open the package), or use a
-`default.xex` with the update applied. `f3_image_check = false` in `f3nx.toml` skips the check (a different build will
-most likely crash).
+A dump of the disc alone has the disc's own executable (version `1`, the same media ID). The port turns it into
+title update 3's executable at start: the NRO carries the difference between the two (a patch of about 1.7 MB, useless
+without the disc's executable) and checks the result before it is used; your files are not changed. A `default.xexp` of
+title update 3 next to `default.xex` (from the Cache of the Xbox 360 that installed the update) is applied as before,
+and a `default.xex` with the update applied works as it is. `f3_image_check = false` in `f3nx.toml` skips the check (a
+different build will most likely crash).
 
 ## 📦 Installing
 
@@ -112,7 +115,7 @@ sdmc:/switch/f3nx/
 ├── dlc/            (optional: the DLC packages)
 └── game_root/
     ├── default.xex
-    ├── default.xexp  (only with a disc's own executable: title update 3)
+    ├── default.xexp  (optional: title update 3; not needed since 1.0.2)
     └── Data/
 ```
 
@@ -142,7 +145,10 @@ Windows with WSL (Ubuntu), Docker with the `devkitpro/devkita64` image, Python 3
    loaded image to `out/renut_image.bin`.
 3. Build the shader packages: `tools/f3_build_shaders.sh` (XenosRecomp, SPIRV-Cross and the patched `uam`, with the
    tools in `~/tools` on WSL).
-4. Build the NRO: `bash tools/f3_build_switch.sh` (LTO) or `tools/f3_build_switch_pgo.sh generate|use` (PGO); the NRO
+4. Optional, the disc's executable's conversion: put the disc's own `default.xex` (version 1) in `app/assets/` as
+   `default_v1.xex` and run `python tools/f3_make_tu3_patch.py` (the `zstandard` and `xxhash` modules, `openssl`). It
+   writes `out/f3_tu3_patch.bin`, which the build embeds when it is there.
+5. Build the NRO: `bash tools/f3_build_switch.sh` (LTO) or `tools/f3_build_switch_pgo.sh generate|use` (PGO); the NRO
    is written to `out/f3nx.nro`.
 
 For another build of the game, its own hooks and addresses would be needed; `tools/f3_image_fingerprint.py` makes the
