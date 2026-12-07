@@ -128,7 +128,6 @@ techniques are described in [docs/](docs/) ([docs/renut-base-README.md](docs/ren
 
 - **Bethesda Game Studios and Bethesda Softworks** — creators of *Fallout 3* (2008). This is an unofficial, fan-made
   port with no affiliation.
-- **[YottaImoto](https://github.com/YottaImoto)** — this port (`f3-nx`).
 - **[CypherNoodle](https://github.com/CypherNoodle/FNV-NX)** — the Fallout: New Vegas Switch port (`FNV-NX`): fixes for
   the same Gamebryo engine (faces and hair, textures, UI scale) and the path a Bethesda game on the Switch can take.
 - **[ChanseyIsTheBest](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base)** — `renut_nx_ultimate_base` and the
