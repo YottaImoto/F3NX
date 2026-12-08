@@ -70,7 +70,7 @@ def loose_forward(out):
                 prev = next((out[k] for k in range(j - 1, i, -1) if gen.EA.match(out[k])), '')
                 if 'r1' in prev:
                     break
-            if re.match(r'^\s*(?:' + re.escape(src) + r'|' + reg_r1 + r')\.\w+ = ', l):
+            if gen.WRITES_REG(l, src) or gen.WRITES_REG(l, reg_r1):
                 break
     return out, count
 
@@ -78,6 +78,30 @@ def loose_forward(out):
 HEAD = re.compile(r'^(\[\[[\w:, ]+\]\] )?static void f_sub_([0-9A-F]{8})\(PPCContext& __restrict ctx, uint8_t\* base, '
                   r'\[\[maybe_unused\]\] S& s\) \{$')
 DECL = '\t[[maybe_unused]] simde__m128i {};  /*raw decl*/'
+RAWLOAD = re.compile(r'^(\s*)/\*raw\*/ rraw_(\w+) = simde_mm_load_si128\(\(simde__m128i\*\)REX_RAW_ADDR\(ea\)\); '
+                     r'simde_mm_store_si128\(\(simde__m128i\*\)(\w+)\.u8, REX_BSWAP128\(rraw_\2\)\);$')
+RAWSTORE = re.compile(r'^(\s*)if \(s\.Note\(\(u32\)\(ea\), 16\)\) (REX_CARD\(ea\), )?simde_mm_store_si128\(\(simde__m128i\*\)'
+                      r'REX_RAW_ADDR\(ea\), rraw_(\w+)\);$')
+
+
+def unraw(body):
+    """The body without the raw rewrites (gen.rewrite's 'raw'): each load and store as the copy had it before."""
+    out = []
+    for l in body:
+        if l.endswith('/*raw decl*/'):
+            continue
+        m = RAWLOAD.match(l)
+        if m:
+            ind, _, v = m.groups()
+            l = (f'{ind}simde_mm_store_si128((simde__m128i*){v}.u8, REX_BSWAP128(simde_mm_load_si128('
+                 f'(simde__m128i*)REX_RAW_ADDR(ea))));')
+        m = RAWSTORE.match(l)
+        if m:
+            ind, card, v = m.groups()
+            l = (f'{ind}if (s.Note((u32)(ea), 16)) {card or ""}simde_mm_store_si128((simde__m128i*)REX_RAW_ADDR(ea), '
+                 f'REX_BSWAP128(simde_mm_load_si128((simde__m128i*){v}.u8)));')
+        out.append(l)
+    return out
 
 
 def patch(path, check):
@@ -94,13 +118,14 @@ def patch(path, check):
         if end is None:
             break
         body = lines[k + 1:end]
-        declared = {re.search(r'simde__m128i (\w+);', l).group(1) for l in body if l.endswith('/*raw decl*/')}
-        new, counts, raws = gen.rewrite(body)
+        # f3nx 1.0.3: the raw rewrites of an earlier run taken back first, so each is made again under today's check
+        # (writes_vector missed a vctsxs write: the copies made before it kept a stale vector store).
+        base_body = unraw(body)
+        new, counts, raws = gen.rewrite(base_body)
         new, totals_l = loose_forward(new)
         totals['lfwd'] += totals_l
-        add = [DECL.format(r) for r in raws if r not in declared]
-        if new != body or add:
-            new = add + new
+        new = [DECL.format(r) for r in raws] + new
+        if new != body:
             lines[k + 1:end] = new
             changed = True
             end = k + 1 + len(new)

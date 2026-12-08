@@ -64,9 +64,21 @@ def body_of(fn, report=False):
 
 
 def writes_vector(line, v):
-    return re.search(r'simde_mm_store_(?:si128|ps)\((?:\(simde__m128i\*\))?' + re.escape(v) + r'\.(?:u8|u32|f32|u16), ', line) \
-        is not None or re.search(r'\b' + re.escape(v) + r' = ', line) is not None or \
-        re.search(r'\b' + re.escape(v) + r'\.(?:u8|u32|f32)\[', line) is not None and '=' in line.split(v)[1][:20]
+    """Whether the line can write V. Conservative (f3nx 1.0.3, the physics bug): every mention of V that is not one of
+    the plain loads below counts as a write. The first version listed the writes instead, by their lane view
+    (.u8/.u32/.f32/.u16), and missed vctsxs's `simde_mm_store_si128((simde__m128i*)V.s32, ...)`: sub_82A6BBA0 (Havok)
+    then stored the vector it had loaded, not the one it had computed, and props flew and bodies stretched."""
+    name = re.escape(v)
+    if not re.search(r'\b' + name + r'\b', line):
+        return False
+    rest = re.sub(r'simde_mm_load\w*\(\((?:const )?simde__m128i\*\)' + name + r'\.\w+\)', '', line)
+    rest = re.sub(r'simde_mm_load\w*\(' + name + r'\.\w+\)', '', rest)
+    return re.search(r'\b' + name + r'\b', rest) is not None
+
+
+def WRITES_REG(line, r):
+    """Whether the line can assign the scalar register R (any view, any compound assignment, anywhere in the line)."""
+    return re.search(r'\b' + re.escape(r) + r'(?:\.\w+)?\s*(?:[-+*/%|&^]|<<|>>)?=(?!=)', line) is not None
 
 
 SPLAT = re.compile(r'^(\s*)simde_mm_store_si128\(\(simde__m128i\*\)(\w+)\.u32, simde_mm_set1_epi32\(int\(((?:0x)?[0-9A-Fa-f]+)\)\)\);(.*)$')
@@ -143,8 +155,8 @@ def rewrite(body, opaque=False):
                 break
             if STOREISH.search(l) and not s.startswith('/*raw*/'):
                 break
-            # the stored register or r1 written: stop
-            if re.match(r'^\s*(?:' + re.escape(src) + r'|' + reg_r1 + r')\.\w+ = ', l):
+            # the stored register or r1 written: stop (anywhere in the line, not only at its start: f3nx 1.0.3)
+            if WRITES_REG(l, src) or WRITES_REG(l, reg_r1):
                 break
     return out, counts, sorted(raws)
 

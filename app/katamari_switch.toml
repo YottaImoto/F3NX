@@ -1,4 +1,4 @@
-# Fallout 3 for Nintendo Switch (F3NX) 1.0.2: player settings.
+# Fallout 3 for Nintendo Switch (F3NX) 1.0.3: player settings.
 # The same settings are built into the NRO (app/katamari_switch.toml); this file next to f3nx.nro overrides them.
 msaa_level = 1
 frame_cap = "30"

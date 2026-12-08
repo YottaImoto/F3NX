@@ -1186,10 +1186,11 @@ if(REXGLUE_PLATFORM_SWITCH)
     # 2026-11-05: version 1.0.1, the game's memory and the NRO's code on 2 MB blocks, and the boot's cvars.
     # 2026-11-24 (the user: "make nro 1.0.2"): version 1.0.2, the H.265 / Opus / LZ4-ZXC media, the installer's VFS
     # index, the DLC read in place and the collection screen's tile fix.
+    # f3-nx 1.0.3: the physics fix (a hot copy of sub_82A6BBA0 stored a stale vector: tools/ssasr_native_gen.py).
     rexglue_switch_add_nro(renut
         NAME "${RENUT_GAME_NAME}"  # port 193: set once, above
         AUTHOR "YottaImoto"  # f3-nx 1.0.0
-        VERSION "1.0.2"
+        VERSION "1.0.3"
         ${RENUT_ICON_ARG})
 endif()
 

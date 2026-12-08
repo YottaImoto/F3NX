@@ -13,7 +13,7 @@ deko3d.
 ![Switch](https://img.shields.io/badge/Nintendo%20Switch-homebrew-E60012?logo=nintendoswitch&logoColor=white)
 ![Xbox 360](https://img.shields.io/badge/Xbox%20360-recompiled-107C10?logo=xbox&logoColor=white)
 ![deko3d](https://img.shields.io/badge/GPU-deko3d-5C2D91)
-![Version](https://img.shields.io/badge/version-1.0.2-blue)
+![Version](https://img.shields.io/badge/version-1.0.3-blue)
 ![Status](https://img.shields.io/badge/status-playable-brightgreen)
 
 [Features](#-features) · [Status](#-status) · [Performance](#-performance) · [Your copy of the game](#-your-copy-of-the-game) · [Installing](#-installing) · [Controls](#-controls) · [Building](#%EF%B8%8F-building) · [Credits](#-credits) · [Legal](#%EF%B8%8F-legal)
@@ -25,9 +25,6 @@ deko3d.
 > [!IMPORTANT]
 > **No game data is included.** You need your own copy of the Xbox 360 game. The recompiled code and the shader
 > packages are made from it.
-
-## Known Issue
-**Props and bodies behaving strangely / physics issue**
 
 ## ✨ Features
 
@@ -99,7 +96,7 @@ different build will most likely crash).
 
 You need a Switch with custom firmware (Atmosphère) and the homebrew menu.
 
-1. Download `F3NX-1.0.2.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
+1. Download `F3NX-1.0.3.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
    `switch/f3nx/` with `f3nx.nro`, `f3nx.toml` (the settings, optional: the same ones are built into the NRO) and the
    shader caches `deko3d_shaders.bin`, `deko3d_shaders.bin.idx` and `pipeline_list.bin`.
 2. Copy the game files from your Xbox 360 copy (`default.xex` and the `Data` folder) to
