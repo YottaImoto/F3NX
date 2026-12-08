@@ -26,6 +26,9 @@ deko3d.
 > **No game data is included.** You need your own copy of the Xbox 360 game. The recompiled code and the shader
 > packages are made from it.
 
+## Known Issue
+**Props and bodies behaving strangely / physics issue**
+
 ## ✨ Features
 
 - **Native code**: the retail executable (`default.xex`) recompiled to AArch64 with ReXGlue on its Switch SDK
