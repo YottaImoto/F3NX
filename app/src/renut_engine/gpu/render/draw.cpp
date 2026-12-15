@@ -130,6 +130,8 @@ REXCVAR_DEFINE_STRING(renut_diag_ps_constants, "", "Renut",
                       "slots as the draw binds them ([pstex]); empty: off. While set, every draw takes the full path, "
                       "as with the draw log (slower: not for timing runs)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(f3_water_lod_bias, 4, "F3",
+                     "Depth separation for Fallout 3 distant water in depth units (0 disables, maximum 16)");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_s, 0, "Banjo/Renut",
                      "Diagnostic: this many seconds after the first draw, log every draw of the next two frames "
                      "([drawlog]: shaders, counts, target, state; 0 = off)");
@@ -966,6 +968,7 @@ struct Bound {
   bool blend_constant_set = false;
   // rr6-nx (2026-11-03, rr6_depth_bias): the device words SetDrawDepthBias last set.
   bool depth_bias_set = false;
+  bool water_lod = false;
   u32 depth_bias_scale = 0, depth_bias_offset = 0, depth_bias_float24 = 0;
   float blend_constant[4] = {};
 
@@ -1127,7 +1130,11 @@ inline void SetIndexBuffer(plume::RenderCommandList *cmd, const plume::RenderInd
 // the pipeline key (Ridge Racer 6 sets a fresh slope for about 13 draws a frame: keyed, that made about 770 pipelines a second).
 // Set only when its words change. The units are the emulated GPU's (draw_util's GetD3D10IntegerPolygonOffset, pipeline_cache's
 // slope): the slope register is in 1/16 subpixels; the constant is in the depth format's units, rounded away from 0.
-void SetDrawDepthBias(plume::RenderCommandList *cmd, const d3d::Device &dev) {
+// Fallout 3 TU3 Data/Shaders/shaderpackage.sdp, WATER033.pso. The distant
+// sheet overlaps detailed water. Preserve the near water and its stencil mask.
+constexpr bool F3WaterLod(uint64_t hash) { return hash == 0xC0AFF9AEDC040E0Cull; }
+
+void SetDrawDepthBias(plume::RenderCommandList *cmd, const d3d::Device &dev, bool water_lod) {
   static const bool on = banjo::renut_gpu::DepthBiasOn() && Video::Device()->getCapabilities().dynamicDepthBias;
   if (!on)
     return;
@@ -1139,10 +1146,15 @@ void SetDrawDepthBias(plume::RenderCommandList *cmd, const d3d::Device &dev) {
     offset = words[1];
   }
   const u32 float24 = (u32(dev.m_DestinationPacket.DepthInfo) >> 16) & 1;  // RB_DEPTH_INFO: D24FS8
-  if (g_bound.depth_bias_set && g_bound.depth_bias_scale == scale && g_bound.depth_bias_offset == offset &&
+  // Keep the shader class in the cache even when all guest registers match.
+  const u32 water_dc = water_lod ? u32(dev.m_ControlPacket.DepthControl) : 0u;
+  const bool bias_water = (water_dc & 0x77u) == 0x66u;
+  if (g_bound.depth_bias_set && g_bound.water_lod == bias_water &&
+      g_bound.depth_bias_scale == scale && g_bound.depth_bias_offset == offset &&
       g_bound.depth_bias_float24 == float24)
     return;
   g_bound.depth_bias_set = true;
+  g_bound.water_lod = bias_water;
   g_bound.depth_bias_scale = scale;
   g_bound.depth_bias_offset = offset;
   g_bound.depth_bias_float24 = float24;
@@ -1152,6 +1164,18 @@ void SetDrawDepthBias(plume::RenderCommandList *cmd, const d3d::Device &dev) {
                              : int32_t(std::ceil(magnitude * float((1u << 24) - 1)));
   if (polygon_offset < 0.0f)
     constant = -constant;
+  if (bias_water) {
+    // TU3 writes depth with GREATER_EQUAL. Smaller depth is farther away.
+    static const int units = std::clamp(int(REXCVAR_GET(f3_water_lod_bias)), 0, 16);
+    if (units && constant >= INT32_MIN + units) {
+      constant -= units;
+      static bool reported = false;
+      if (!reported) {
+        reported = true;
+        RGPU_INFO("[f3 water] WATER033 depth={:08X} float24={} LOD bias=-{}", water_dc, float24, units);
+      }
+    }
+  }
   cmd->setDepthBias(float(constant), 0.0f, std::bit_cast<float>(scale) * (1.0f / 16.0f));
 }
 
@@ -15548,9 +15572,11 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // round's #31): not called when the bias set is still bound and none of the packets it reads changed since the draw
   // before in the chain (its mode control in the view packets, its words in the point packet, kFieldMisc, the depth
   // info in the destination packet): it would read three cold lines of the snapshot to set what is set.
-  if (!(g_bound.depth_bias_set && !(fields & (kFieldDest | kFieldViewPackets | kFieldMisc)) &&
+  const bool water_lod = ps && F3WaterLod(ps->hash);
+  if (!(g_bound.depth_bias_set && !water_lod && !g_bound.water_lod &&
+        !(fields & (kFieldDest | kFieldViewPackets | kFieldMisc)) &&
         sasrt::gpu_round::On(sasrt::gpu_round::kRt3DepthBiasFields)))
-    SetDrawDepthBias(cmd, dev);
+    SetDrawDepthBias(cmd, dev, water_lod);
   else
     sasrt::gpu_round::Count(sasrt::gpu_round::kRt3DepthBiasFields);
   float blend_constant[4];
@@ -19641,7 +19667,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     PushPreshaderLocked(cmd, *ps, ps_constants, sc, g_pushed_buffers.address + kPushedFloatStride,
                         key.sasrt_words[35] & 16u, key.sasrt_words[35] & 64u);
 #endif
-  SetDrawDepthBias(cmd, dev);  // rr6-nx (2026-11-03, rr6_depth_bias)
+  SetDrawDepthBias(cmd, dev, ps && F3WaterLod(ps->hash));
   float blend_constant[4];
   if (DrawBlendConstant(dev, key, blend_constant) &&
       !(g_bound.blend_constant_set &&
@@ -19835,6 +19861,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // sasrt-nx (2026-11-08, port 52): a composite with more targets too (Sonic Transformed's 2414CA963766CE4E writes two):
   // SMAA and the HUD scale on its first.
   if (ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite) {
+    if (targets.colors[0] && targets.colors[0]->width >= 1000)
+      NoteSceneCompositeFrame();
     // sasrt-nx (2026-11-08, sasrt_gpu_handover_with_smaa): a texture still sharing the target's image gets its resolve
     // drawn before SMAA writes the image (the composite draw settled them already; this keeps SMAA safe on its own).
     if (targets.colors[0]->handed && SmaaAfterPs(ps->hash))
@@ -22895,12 +22923,13 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
   auto &s = State();
   if (source_slot == kInvalidDescriptor || !s.resolve_copy_ps || !dest->texture || !dest->render_target)
     return false;
-  auto &pipeline = s.resolve_copy_pipelines[uint32_t(dest->host_format)];
+  const bool unit_scale = color_scale == 1.0f && s.resolve_unit_ps != nullptr;
+  auto &pipeline = (unit_scale ? s.resolve_unit_pipelines : s.resolve_copy_pipelines)[uint32_t(dest->host_format)];
   if (!pipeline) {
     plume::RenderGraphicsPipelineDesc desc;
     desc.pipelineLayout = s.utility_layout.get();
     desc.vertexShader = s.present_vs.get();
-    desc.pixelShader = s.resolve_copy_ps.get();
+    desc.pixelShader = unit_scale ? s.resolve_unit_ps.get() : s.resolve_copy_ps.get();
     desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
     desc.cullMode = plume::RenderCullMode::NONE;
     desc.renderTargetCount = 1;
@@ -22910,7 +22939,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
     pipeline = s.device->createGraphicsPipeline(desc);
     if (!pipeline)
       return false;
-    pipeline->setName("renut resolve copy");
+    pipeline->setName(unit_scale ? "renut resolve copy (unit)" : "renut resolve copy");
   }
   if (!layer_framebuffer && !dest->copy_framebuffer) {
     const plume::RenderTexture *targets[] = {dest->texture.get()};

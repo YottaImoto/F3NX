@@ -22,6 +22,7 @@
 #include "profiler/profiler.h"
 #include "profiler/profiler_overlay.h"
 #include "f3_image_check.h"  // f3-nx 1.0.0: the player's default.xex is the recompiled build
+#include "f3_gyro.h"         // f3-nx: BOTW-style ZL gyroscope aiming + F3 menu rows (gyro + pre-HUD post-filter)
 #include "f3_tu3_convert.h"  // f3-nx 1.0.2: a disc's default.xex (version 1) to title update 3's
 #include "game_menu.h"  // blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R, F8)
 #include "shader_prep_screen.h"  // S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
@@ -272,6 +273,8 @@ public:
         // blur-nx (2026-11-17, #220; renut-ultimate port 151): the small-block arena, blur_small_alloc_mb (32 MB by
         // default, Blur's size; 0 in a game's toml turns it off). Before the DLC install, as Blur has it.
         blur::small_alloc::Enable();
+        // f3-nx: BOTW-style ZL gyroscope aiming and in-game menu rows (gyro + pre-HUD post-filter).
+        f3::gyro::Init();
         // katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO / exe installed before the game
         // starts (reNut upstream's installer, renut_engine/dlc_install.cpp, as banjo-nx does).
         renut::dlc::InstallPackages(runtime());
@@ -327,6 +330,7 @@ public:
     }
 
     void OnShutdown() override {
+        f3::gyro::Shutdown();
         // Port 269 (2026-11-24, the Peggle 2 session's finding): the app's own dialogs go first, while the SDK's
         // ImGuiDrawer still exists. ReXApp::OnDestroy frees the drawer right after OnShutdown, and these members
         // were destroyed only later, in the app's destructor: each ImGuiDialog destructor calls the freed drawer's

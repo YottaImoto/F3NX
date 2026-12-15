@@ -212,6 +212,9 @@ struct VideoState {
   // vivapinata-nx (2026-11-12, vivapinata_present_lut): present_lut_ps.hlsl's (none: the plain one)
   std::unique_ptr<plume::RenderShader> present_lut_ps;
   std::unique_ptr<plume::RenderPipeline> present_lut_pipeline;
+  // f3-nx: AMD FSR 1 EASU scan-out upscaling (f3_fsr1_present_ps.hlsl)
+  std::unique_ptr<plume::RenderShader> present_fsr1_ps;
+  std::unique_ptr<plume::RenderPipeline> present_fsr1_pipeline;
   float output_gamma = 1.0f;
   // The guest texture the last Swap scanned out; stall presents (the guest not
   // presenting for a while) show it again rather than a black frame.
@@ -219,8 +222,10 @@ struct VideoState {
   // Depth resolves (draw.cpp): [0] single-sampled source, [1] multisampled.
   std::unique_ptr<plume::RenderShader> depth_resolve_ps[2];
   std::unique_ptr<plume::RenderShader> resolve_copy_ps;  // banjo-nx (2026-10-18): DrawResolveCopy
+  std::unique_ptr<plume::RenderShader> resolve_unit_ps;  // fnv-nx v1.2: unit-scale DrawResolveCopy
   std::unique_ptr<plume::RenderShader> stencil_from_colour_ps;  // port 550: EdramStencilFromColourLocked
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_unit_pipelines;  // by format
   // halo3-nx (2026-11-03): SyncColorViewLocked's, by the target's format.
   std::unique_ptr<plume::RenderShader> view_fp10_encode_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_encode_pipelines;

@@ -57,7 +57,8 @@ uint EncodeFloat20e4(float depth)
     if (d < 6.103515625e-5) // 2^-14
         return uint(d * 17179869184.0); // 2^34
     const uint bits = asuint(d);
-    return (((bits >> 23) - 112) << 20) | ((bits >> 3) & 0xFFFFF);
+    // Exponent and mantissa are contiguous after dropping the three low bits.
+    return (bits >> 3) - (112u << 20);
 }
 
 PSOutput main(PSInput input)
@@ -83,11 +84,11 @@ PSOutput main(PSInput input)
     if (g_Push.param1 != 0.0)
         stencil = g_Stencil[NonUniformResourceIndex(g_Push.samplerIndex)].Load(int3(texel, 0)) & 0xFF;
 #endif
-    const uint word = ((g_Push.param0 != 0.0 ? EncodeFloat20e4(depth) : EncodeUnorm24(depth)) << 8) | stencil;
+    const uint z = g_Push.param0 != 0.0 ? EncodeFloat20e4(depth) : EncodeUnorm24(depth);
 
     PSOutput output;
     output.depth = depth;
-    output.words = float4(word & 0xFF, (word >> 8) & 0xFF, (word >> 16) & 0xFF, word >> 24) / 255.0;
+    output.words = float4(stencil, z & 0xFF, (z >> 8) & 0xFF, (z >> 16) & 0xFF) / 255.0;
     return output;
 #endif
 }

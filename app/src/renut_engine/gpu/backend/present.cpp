@@ -25,6 +25,7 @@
 
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/gpu_profile.h"
+#include "renut_engine/gpu/backend/native_window.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/log.h"
@@ -41,6 +42,9 @@
 #include "renut_engine/gpu/banjo_renut_capture.h"
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx: banjo_renut_capture_raw's format check
+#endif
+#if defined(__SWITCH__) && defined(PLUME_DEKO3D)
+extern "C" void RexSwitchPerfPresentQuiesce(plume::RenderWindow window);
 #endif
 
 // banjo-nx (2026-10-17, deko3d renderer tests): the captures copy the game's frame texture as it is (4-byte formats only,
@@ -415,9 +419,25 @@ ScanOutPlan PlanScanOut(VideoState &s, const PresentImage &image, uint32_t out_w
   // 1) of an 8-bit frame loaded at one to one with no pow: the table made from the same ramp version instead.
   plan.pipeline = s.present_pipeline.get();
   const uint32_t ramp_bits = std::bit_cast<uint32_t>(push.param1);
-  if (s.present_lut_pipeline && PresentLutOn() && !g_scanout_force_plain && image.unorm8 && push.sampler_index == UINT32_MAX &&
-      push.param0 == 1.0f && ramp_bits > 1u && ramp_bits == g_gamma.slot && g_gamma.lut_version != 0 &&
-      g_gamma.lut_version == g_gamma.uploaded && g_gamma.lut_slot != kInvalidDescriptor) {
+  // f3-nx: run AMD FSR 1 EASU scan-out reconstruction at ALL resolutions <= display size, including
+  // native 1:1 (720p handheld / 1080p docked), before present_lut_pipeline so brightness changes never bypass it.
+  if (s.present_fsr1_pipeline && banjo::renut_gpu::Fsr1On() && !g_scanout_force_plain &&
+      src_w <= out_w && src_h <= out_h && image.width > 0 && image.height > 0 &&
+      vp.x == 0.0f && vp.y == 0.0f && vp.width == float(out_w) && vp.height == float(out_h) &&
+      fit.visible[0] == 1.0f && fit.visible[1] == 1.0f && push.param0 == 1.0f) {
+    plan.pipeline = s.present_fsr1_pipeline.get();
+    // Precompute FsrEasuCon ratios and inverse texture size on CPU (zero per-pixel GPU divisions).
+    push.scale[0] = float(src_w) / float(out_w);
+    push.scale[1] = float(src_h) / float(out_h);
+    push.translate[0] = 1.0f / float(image.width);
+    push.translate[1] = 1.0f / float(image.height);
+    push.sampler_index = kLinearClampSamplerSlot;
+    const uint32_t packed_src = (src_w & 0xFFFFu) | ((src_h & 0xFFFFu) << 16);
+    push.param0 = std::bit_cast<float>(packed_src);
+  } else if (s.present_lut_pipeline && PresentLutOn() && !g_scanout_force_plain && image.unorm8 &&
+             push.sampler_index == UINT32_MAX && push.param0 == 1.0f && ramp_bits > 1u && ramp_bits == g_gamma.slot &&
+             g_gamma.lut_version != 0 && g_gamma.lut_version == g_gamma.uploaded &&
+             g_gamma.lut_slot != kInvalidDescriptor) {
     plan.pipeline = s.present_lut_pipeline.get();
     push.param1 = std::bit_cast<float>(g_gamma.lut_slot);
     plan.lut = true;
@@ -868,6 +888,7 @@ struct StagePresentArgs {
 void StagePresentCall(const void *a);
 uint64_t g_last_present_call = 0;
 bool g_present_staged = false;  // PresentLocked made the present a stage call (Video::Present: the fence is its)
+bool g_keyboard_presentation_paused = false;  // guarded by VideoState::mutex (ported from FNV-NX v1.1)
 
 // Records the back-buffer pass and presents. Caller holds s.mutex.
 void PresentLocked(VideoState &s, const PresentImage *image) {
@@ -875,6 +896,12 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
   // deko3d aborts on swapchain acquisition if an earlier submission faulted.
   if (ReportDeviceLost(s.device.get()) && IsDeko3D())
     return;
+  if (g_keyboard_presentation_paused) {
+    // Keep guest GPU work moving without acquiring the Switch app window while swkbd is open.
+    if (s.list_open)
+      detail::SubmitAndAdvance(s, nullptr, nullptr);
+    return;
+  }
   PresentImage diag_image;
   if (image && DiagTextureImageLocked(diag_image))
     image = &diag_image;
@@ -987,6 +1014,24 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
 }
 
 } // namespace
+
+#if defined(__SWITCH__) && defined(PLUME_DEKO3D)
+extern "C" void RexSwitchKeyboardPausePresentation(bool paused) {
+  auto &s = State();
+  std::lock_guard lock(s.mutex);
+  if (!s.host_ready || !IsDeko3D() || g_keyboard_presentation_paused == paused)
+    return;
+  g_keyboard_presentation_paused = paused;
+  if (paused) {
+    banjo::renut_gpu::record::WaitStageCall(g_last_present_call);
+    g_last_present_call = 0;
+    plume::RenderWindow window = s.swap_chain->getWindow();
+    if (window || GetNativeRenderWindow(window))
+      RexSwitchPerfPresentQuiesce(window);
+  }
+  RGPU_INFO("[renut] Switch keyboard presentation {}", paused ? "paused" : "resumed");
+}
+#endif
 
 // S4ep2-XBLA-nx (s4ep2_frame_capture): see ServeCaptureLocked; the render thread, State().mutex held.
 void S4RequestScanOutLocked(const std::filesystem::path &file) {
@@ -1183,7 +1228,7 @@ void Video::Present(const PresentImage *image) {
   detail::LatencyTrimLocked(s);  // banjo-nx (2026-10-20, input latency, banjo_deko3d_latency_trim)
   // The frame just submitted: the slot before the one SubmitAndAdvance moved to. (The stage's present records it
   // after its submit: banjo-nx 2026-11-21, item 5.)
-  if (!g_present_staged)
+  if (!g_present_staged && !g_keyboard_presentation_paused)
     NotePresentFence(s.fences[(s.frame + kFramesInFlight - 1) % kFramesInFlight].get());
 }
 
@@ -1198,7 +1243,8 @@ void Video::PresentOverlayOnly() {
   // The render thread holds the mutex while it waits on the UI thread for the
   // overlay, so never block on it here.
   std::unique_lock lock(s.mutex, std::try_to_lock);
-  if (!lock.owns_lock() || !s.host_ready || s.shutting_down.load(std::memory_order_acquire))
+  if (!lock.owns_lock() || !s.host_ready || s.shutting_down.load(std::memory_order_acquire) ||
+      g_keyboard_presentation_paused)
     return;
   // banjo-nx (2026-10-19, the colour flash): while the guest stalls (loading) with nothing of the overlay to show,
   // nothing is presented: the display keeps the last frame, as the console's does. The re-present of the last front

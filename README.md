@@ -13,7 +13,7 @@ deko3d.
 ![Switch](https://img.shields.io/badge/Nintendo%20Switch-homebrew-E60012?logo=nintendoswitch&logoColor=white)
 ![Xbox 360](https://img.shields.io/badge/Xbox%20360-recompiled-107C10?logo=xbox&logoColor=white)
 ![deko3d](https://img.shields.io/badge/GPU-deko3d-5C2D91)
-![Version](https://img.shields.io/badge/version-1.0.3-blue)
+![Version](https://img.shields.io/badge/version-1.0.4-blue)
 ![Status](https://img.shields.io/badge/status-playable-brightgreen)
 
 [Features](#-features) · [Status](#-status) · [Performance](#-performance) · [Your copy of the game](#-your-copy-of-the-game) · [Installing](#-installing) · [Controls](#-controls) · [Building](#%EF%B8%8F-building) · [Credits](#-credits) · [Legal](#%EF%B8%8F-legal)
@@ -32,15 +32,25 @@ deko3d.
   (devkitA64, libnx), LTO build.
 - **Native renderer**: the game's Direct3D calls drawn by Renut on **deko3d**, the Switch's low-level GPU API, with
   every Xenos shader translated ahead of time and a prebuilt cache of shader variants (no compile stutter).
-- **Dynamic resolution**: 540–720p handheld, 720–900p docked (shown at 1080p), lowered within half a second when the
-  GPU cannot hold 30 fps and raised again when it has room.
+- **AMD FSR 1 & post-processing**: 12-tap AMD FidelityFX Super Resolution 1 (EASU) upscaling, single-pass pre-HUD
+  FXAA 3.11 + Deblock + AMD FidelityFX CAS + Clarity/tone, optional SMAA, and linear filtering for soft actor shadows —
+  all configurable live in the port's Display menu.
+- **Dynamic resolution**: 540–684p handheld (upscaled to 720p via FSR 1), 720–900p docked (upscaled to 1080p via FSR 1),
+  lowered within half a second when the GPU cannot hold 30 fps and raised smoothly when it has room, with resolution
+  frozen while 2D menus/Pip-Boy/dialogue are open to avoid shimmer spikes.
+- **Direct gyroscope aiming**: native Switch SixAxis gyroscope support injected directly into the game's camera
+  radians — active while holding ZL (aim) or always on, with configurable sensitivity, horizontal axis (Auto / Yaw /
+  Roll), and X/Y inversion in the port's Controls menu.
 - **Frame limit** 30 fps, steady pacing.
-- **Fast loading**: quick transitions between locations (batched, read-ahead file I/O).
+- **Fast loading & streaming**: 192 MB BSA range cache with sub-read reuse and STFS DLC archive read-ahead for fast
+  loads and smooth location transitions.
 - **DLC**: Operation Anchorage, The Pitt, Broken Steel, Point Lookout and Mothership Zeta, read from their Xbox 360
   packages in place (no install).
-- **Bink videos**, **XMA audio** (decoded frames cached), saves with their thumbnails.
-- **Fixes for the Switch**: faces and hair, transparency, VATS that never ended, the title music that kept playing over
-  the intro and overlapped when returning to the main menu, the crash at New Game.
+- **Bink videos**, **XMA audio** (decoded frames cached, batched XMA kicks, underrun-resilient Switch audio queue with
+  click-free fade-in/out), saves with their thumbnails.
+- **Fixes for the Switch**: faces and hair, transparency, water surface stencil & distant water LOD bias, physics,
+  VATS that never ended, the title music that kept playing over the intro and overlapped when returning to the main
+  menu, the crash at New Game, and Switch software keyboard presentation handling.
 - **Thread layout for three cores**: the game's main thread on a core of its own, the renderer on another, physics,
   streaming and audio on the third (all in `f3nx.toml`).
 - **Build check**: at start the port checks that your `default.xex` is the build it was recompiled from and says so on
@@ -53,11 +63,11 @@ deko3d.
 | Area | State |
 | --- | --- |
 | Boot, menus, intro video, character creation | ✅ Work on the console |
-| Gameplay | ✅ Playable: the Capital Wasteland, Megaton, VATS, saves (with thumbnails) and loads |
-| Rendering | ✅ Correct picture, faces and hair included |
-| Audio and music | ✅ Works; the title music stops where it should |
-| Performance | ✅ 30 fps most of the time at about stock clocks; ⚠️ some interiors ~20 fps (GPU-bound) |
-| Loading | ✅ Fast transitions between locations |
+| Gameplay | ✅ Playable: the Capital Wasteland, Megaton, VATS, gyroscope aiming, saves (with thumbnails) and loads |
+| Rendering | ✅ Correct picture: faces, hair, water, soft actor shadows, FSR 1 + FXAA 3.11 + CAS |
+| Audio and music | ✅ Works; smooth playback with stall recovery; title music stops where it should |
+| Performance | ✅ Locked ~30 fps outdoors and in Megaton; dynamic resolution keeps frame pacing smooth |
+| Loading | ✅ Fast loads and location transitions (192 MB BSA range cache + STFS read-ahead) |
 | DLC | ✅ The five DLC load from their packages, their quests start |
 | Title update | ✅ Built in: the disc's own executable is converted to title update 3's at start (see below) |
 
@@ -96,7 +106,7 @@ different build will most likely crash).
 
 You need a Switch with custom firmware (Atmosphère) and the homebrew menu.
 
-1. Download `F3NX-1.0.3.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
+1. Download `F3NX-1.0.4.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
    `switch/f3nx/` with `f3nx.nro`, `f3nx.toml` (the settings, optional: the same ones are built into the NRO) and the
    shader caches `deko3d_shaders.bin`, `deko3d_shaders.bin.idx` and `pipeline_list.bin`.
 2. Copy the game files from your Xbox 360 copy (`default.xex` and the `Data` folder) to
@@ -125,12 +135,13 @@ Settings in `f3nx.toml`: `banjo_show_fps = true` shows the frame rate; `log_leve
 ## 🎮 Controls
 
 The game's buttons are those of the Xbox 360 pad, by letter (the Switch's A is the Xbox A; `input_xbox_layout = true`
-in `f3nx.toml` maps them by position instead). Button combinations of the port:
+in `f3nx.toml` maps them by position instead). **Gyroscope aiming** is enabled by default while holding **ZL** and can
+be tuned live in the port menu (`Controls` tab). Button combinations of the port:
 
 | Buttons | Action |
 | --- | --- |
 | ZL + ZR + Right | Achievements list (the same again closes it) |
-| A + B + X + Y + L + R | The port's menu (settings); + closes it |
+| A + B + X + Y + L + R | The port's menu (**Display**, **Controls**, **Buttons**, **System**, **Achievements**); + closes it (shortcut configurable under System) |
 | L + R + ZR | The Switch's controller applet (connect or reorder controllers) |
 
 L + R with the D-pad opens nothing (the development windows of the SDK are off), so system overlays such as

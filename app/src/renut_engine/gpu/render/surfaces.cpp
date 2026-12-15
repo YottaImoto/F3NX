@@ -431,15 +431,26 @@ bool BuildTarget(HostSurface &surface, const d3d::SurfaceDesc &desc, uint32_t mi
   RGPU_DEBUG("Surface {:08X}: {}x{} (x{:.3g} scale) {} format {} x{} samples", surface.guest_va,
              surface.width, surface.height, surface.scale.Factor(), surface.depth ? "depth" : "color",
              u32(surface.format), u32(surface.samples));
-  // sasrt-nx (2026-10-20, sasrt_renut_deko3d_clear_new): a new colour target starts at 0 on deko3d too.
-  if (IsDeko3D() && !surface.depth && banjo::renut_gpu::Deko3DClearNewOn()) {
+  // sasrt-nx (2026-10-20, sasrt_renut_deko3d_clear_new): a new target starts at 0 on deko3d too
+  // (recycled blocks from sasrt_target_block_cache_mb carry previous GPU contents; clearing new depth/stencil targets
+  // as well prevents stale stencil bits on targets the game never clears, such as Fallout 3's water pass on BA93B770).
+  if (IsDeko3D() && banjo::renut_gpu::Deko3DClearNewOn()) {
     if (plume::RenderCommandList *cmd = Video::CommandListLocked()) {
       HostSurface *self = &surface;
-      if (plume::RenderFramebuffer *fb = GetFramebufferLocked(&self, 1, nullptr)) {
-        TransitionSurfaceLocked(self, plume::RenderTextureLayout::COLOR_WRITE);
-        cmd->setFramebuffer(fb);
-        cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
-        ForgetBoundTargetsLocked();  // the draw binds its own targets again
+      if (!surface.depth) {
+        if (plume::RenderFramebuffer *fb = GetFramebufferLocked(&self, 1, nullptr)) {
+          TransitionSurfaceLocked(self, plume::RenderTextureLayout::COLOR_WRITE);
+          cmd->setFramebuffer(fb);
+          cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+          ForgetBoundTargetsLocked();  // the draw binds its own targets again
+        }
+      } else {
+        if (plume::RenderFramebuffer *fb = GetFramebufferLocked(nullptr, 0, self)) {
+          TransitionSurfaceLocked(self, plume::RenderTextureLayout::DEPTH_WRITE);
+          cmd->setFramebuffer(fb);
+          cmd->clearDepthStencil(true, plume::RenderFormatIsStencil(surface.format), 0.0f, 0);
+          ForgetBoundTargetsLocked();  // the draw binds its own targets again
+        }
       }
     }
   }
@@ -1063,13 +1074,22 @@ double DynamicDownSeconds() {
   static const double seconds = std::clamp(double(REXCVAR_GET(banjo_renut_dynamic_down_s)), 0.5, 60.0);
   return seconds;
 }
+std::atomic<int64_t> g_last_scene_composite_ns{0};
 }  // namespace
+
+void NoteSceneCompositeFrame() {
+  const int64_t ns = std::chrono::steady_clock::now().time_since_epoch().count();
+  g_last_scene_composite_ns.store(ns, std::memory_order_relaxed);
+}
 
 void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   const int mode = g_dynamic_docked ? 1 : 0;
   const int count = g_dynamic_active.load(std::memory_order_relaxed);  // rr6-nx (2026-11-22): 0 while its switch is off
   if (count < 2 || gpu_ms <= 0.0)
     return;
+  const auto now = std::chrono::steady_clock::now();
+  const int64_t last_scene_ns = g_last_scene_composite_ns.load(std::memory_order_relaxed);
+  static bool was_in_menu = false;
   // banjo-nx (2026-10-28): up after banjo_renut_dynamic_up_s in a row of fitting, 1 s by default (the user: "be
   // aggressive"). h9 had 20 s, after a loading screen's light frames took the city's 540 to 720 for 12 s (each change
   // makes a set of targets); the h10 GPU region is what keeps that memory in check now.
@@ -1078,9 +1098,19 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   static std::chrono::steady_clock::time_point last_change = std::chrono::steady_clock::now();
   static std::chrono::steady_clock::time_point fits_since = last_change;
   static int last_mode = mode;
+  // f3-nx: freeze dynamic resolution while a 2D interface (Wait, Pip-Boy, Pause, Terminal, Dialogue) is open
+  // so 7-8 ms UI frames do not jump resolution to 720p and bounce back down when closing the menu.
+  if (last_scene_ns != 0 && (now.time_since_epoch().count() - last_scene_ns) > 120'000'000LL) {
+    fits_since = now;
+    was_in_menu = true;
+    return;
+  }
+  if (was_in_menu) {
+    was_in_menu = false;
+    fits_since = now;
+  }
   static const double weight = std::clamp(double(REXCVAR_GET(banjo_renut_dynamic_average_weight)), 0.01, 0.5);
   average = average > 0.0 ? average * (1.0 - weight) + gpu_ms * weight : gpu_ms;
-  const auto now = std::chrono::steady_clock::now();
   if (mode != last_mode) {  // a change of mode starts again at its 720 end (see above): its own hold
     last_mode = mode;
     fits_since = now;
@@ -1135,24 +1165,26 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
     // sasrt-nx (2026-11-09 night, sasrt_dynamic_up_memory; port 58): the next step's set of targets (the 3D's set now,
     // times the pixel ratio: an overestimate, its codes' targets of other heights go) must leave the low mark free
     static const bool up_memory = REXCVAR_GET(sasrt_dynamic_up_memory);
-    bool memory_ok = true;
-    if (up_memory) {
+    const auto has_room = [&](int candidate) {
+      if (!up_memory)
+        return true;
       const uint32_t free_mb = banjo::renut_gpu::g_heap_free_mb.load(std::memory_order_relaxed);
-      const double r = double(heights[step + 1]) / current;
+      const double r = double(heights[candidate]) / current;
       const double need_mb = double(g_current_set_mb.load(std::memory_order_relaxed)) * r * r;
-      memory_ok = free_mb == UINT32_MAX || double(free_mb) >= double(banjo::renut_gpu::MemoryLowMarkMb()) + need_mb;
+      const bool memory_ok = free_mb == UINT32_MAX || double(free_mb) >= double(banjo::renut_gpu::MemoryLowMarkMb()) + need_mb;
       static uint32_t held_logged = 0;
-      if (!memory_ok && predicted(step + 1) <= up_limit && held_logged++ < 16)
+      if (!memory_ok && predicted(candidate) <= up_limit && held_logged++ < 16)
         RGPU_INFO("[renut] dynamic resolution: {} lines held back: {} MB free, the next set ~{:.0f} MB and the low mark "
-                  "{} MB (sasrt_dynamic_up_memory)", heights[step + 1], free_mb, need_mb,
+                  "{} MB (sasrt_dynamic_up_memory)", heights[candidate], free_mb, need_mb,
                   banjo::renut_gpu::MemoryLowMarkMb());
-    }
-    if (predicted(step + 1) > up_limit || banjo::renut_gpu::MemoryLow() || !memory_ok)  // port 58: the governor
+      return memory_ok;
+    };
+    if (predicted(step + 1) > up_limit || banjo::renut_gpu::MemoryLow() || !has_room(step + 1))
       fits_since = now;
     if (since >= up_seconds && std::chrono::duration<double>(now - fits_since).count() >= up_seconds) {
       next = step + 1;
       static const bool one_step = REXCVAR_GET(sasrt_dynamic_up_one_step);  // sasrt-nx (2026-11-09)
-      while (!one_step && next + 1 < count && predicted(next + 1) <= up_limit)
+      while (!one_step && next + 1 < count && predicted(next + 1) <= up_limit && has_room(next + 1))
         ++next;
     }
   }

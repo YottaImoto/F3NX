@@ -3512,7 +3512,9 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
   };
   static Memo memo[256];
   const uint32_t min_anisotropy = MinAnisotropy();
-  const u32 words[4] = {fetch.dword[0], fetch.dword[3], fetch.dword[4], fetch.dword[5]};
+  // fnv-nx v1.2: key only by sampler-affecting bits (strips texture PitchTexels, Swizzle, ExpAdjust, MipPage).
+  const u32 words[4] = {(fetch.dword[0] >> 10) & 0x1FFu, (fetch.dword[3] >> 19) & 0x1FFu,
+                        fetch.dword[4] & 0x003FF3FCu, fetch.dword[5] & 3u};
   // sasrt-nx (2026-11-11, port 75; its formats batch, row 38)
   const bool f32_point = banjo::renut_gpu::Float32PointFilterOn() && IsFloat32TextureFormat(fetch.Format());
   const uint64_t ratio = ScaleRatioKeysOn() ? lod_scale.Ratio() : 0;  // port 482

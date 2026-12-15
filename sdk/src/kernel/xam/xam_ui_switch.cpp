@@ -24,6 +24,9 @@
 
 #if REX_PLATFORM_SWITCH
 #include <switch.h>
+
+// Renderers with a native swapchain can override this applet handoff (ported from FNV-NX v1.1).
+extern "C" __attribute__((weak)) void RexSwitchKeyboardPausePresentation(bool) {}
 #endif
 
 namespace rex::kernel::xam {
@@ -109,9 +112,12 @@ SwitchKeyboardResult ShowSwitchKeyboard(const std::u16string& title, const std::
 
   // UTF-8 takes at most 3 bytes per UTF-16 unit (4 per surrogate pair), and swkbd stops at max_chars units.
   std::vector<char> text(size_t(max_chars) * 4 + 1, '\0');
+  REXKRNL_INFO("Switch keyboard: preparing applet");
+  RexSwitchKeyboardPausePresentation(true);
   REXKRNL_INFO("Switch keyboard: shown (flags {:08X}, at most {} characters)", flags, max_chars);
   rc = swkbdShow(&kbd, text.data(), text.size());
   swkbdClose(&kbd);
+  RexSwitchKeyboardPausePresentation(false);
   WaitForButtonsReleased();
   if (R_FAILED(rc)) {
     // The player's cancel closes the applet with a non-zero result, which libnx returns

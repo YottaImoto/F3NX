@@ -304,11 +304,6 @@ int64_t NowNs() {
 #endif
 }
 
-void MarkPending(uint32_t context_id) {
-  // blur-nx (2026-11-13, #65): sequentially consistent, for g_worker_waiting's handshake (it was release).
-  g_pending[context_id / 32].fetch_or(1u << (context_id % 32), std::memory_order_seq_cst);
-}
-
 // Returns true if this thread takes the context; only one can.
 bool TakePending(uint32_t context_id) {
   const uint32_t bit = 1u << (context_id % 32);
@@ -604,13 +599,9 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
 
     // The context ID is a bit in the range of the entire context array.
     uint32_t base_context_id = (r - XmaRegister::Context0Kick) * 32;
-    uint32_t kicked_value = value;
-    for (int i = 0; value && i < 32; ++i, value >>= 1) {
-      if (value & 1) {
-        uint32_t context_id = base_context_id + i;
-        auto& context = contexts_[context_id];
-        context.Enable();
-      }
+    uint32_t index = 0;
+    for (uint32_t bits = value; rex::bit_scan_forward(bits, &index); bits &= bits - 1) {
+      contexts_[base_context_id + index].Enable();
     }
     /*
      * Who decodes (measured on the console).
@@ -628,13 +619,12 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     const int64_t kick_before = NowNs();
     uint64_t kick_contexts = 0;
     if (worker_mode == 1 || worker_mode == 2) {
-      uint32_t marked = kicked_value;
-      for (int i = 0; marked && i < 32; ++i, marked >>= 1) {
-        if (marked & 1) {
-          MarkPending(base_context_id + i);
-        }
-      }
+      // Publish a whole register after enabling its contexts. Keep the
+      // sequentially consistent handshake with g_worker_waiting.
       g_pending_from_ns.store(NowNs(), std::memory_order_release);
+      if (value) {
+        g_pending[base_context_id / 32].fetch_or(value, std::memory_order_seq_cst);
+      }
       // blur-nx (2026-11-13, #65): a worker that is not waiting finds the marks itself (g_worker_waiting).
       static const bool idle_only = REXCVAR_GET(audio_xma_kick_wake_idle_only);
       if (!idle_only || g_worker_waiting.load(std::memory_order_seq_cst)) {
@@ -643,20 +633,15 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
         g_kick_wakes_skipped.fetch_add(1, std::memory_order_relaxed);
       }
     }
-    for (int i = 0; kicked_value && i < 32; ++i, kicked_value >>= 1) {
-      if (kicked_value & 1) {
-        uint32_t context_id = base_context_id + i;
+    if (worker_mode != 1) {
+      for (uint32_t bits = value; rex::bit_scan_forward(bits, &index); bits &= bits - 1) {
+        const uint32_t context_id = base_context_id + index;
         auto& context = contexts_[context_id];
-        // Mode 1: the worker does everything. Mode 2: only what the worker has not already taken is
-        // finished here, without waiting for it (useful on the PC, where it has priority over nobody).
-        if (worker_mode == 1) {
-          continue;
-        }
         if (worker_mode == 2 && !TakePending(context_id)) {
           continue;  // the worker has taken it
         }
         ++kick_contexts;
-        if (worker_mode == 1 || worker_mode == 2) {
+        if (worker_mode == 2) {
           g_measurement_xma.contexts_backup.fetch_add(1, std::memory_order_relaxed);
         }
         if (context.Work()) {
@@ -685,26 +670,25 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     const int64_t lock_before = NowNs();
     const int32_t worker_mode = REXCVAR_GET(audio_xma_in_worker);
     uint64_t lock_contexts = 0;
-    for (int i = 0; value && i < 32; ++i, value >>= 1) {
-      if (value & 1) {
-        uint32_t context_id = base_context_id + i;
-        auto& context = contexts_[context_id];
-        ++lock_contexts;
-        if (worker_mode == 1 || worker_mode == 2) {
-          // Drain any pending kick before Disable() clears is_enabled_, including when the
-          // worker just took the pending bit but hasn't acquired context.lock_ yet.
-          const bool took = TakePending(context_id);
-          if (context.Work()) {
-            context.SignalWorkDone();
-            if (took) {
-              g_measurement_xma.contexts_backup.fetch_add(1, std::memory_order_relaxed);
-            }
+    uint32_t index = 0;
+    for (; rex::bit_scan_forward(value, &index); value &= value - 1) {
+      uint32_t context_id = base_context_id + index;
+      auto& context = contexts_[context_id];
+      ++lock_contexts;
+      if (worker_mode == 1 || worker_mode == 2) {
+        // Drain any pending kick before Disable() clears is_enabled_, including when the
+        // worker just took the pending bit but hasn't acquired context.lock_ yet.
+        const bool took = TakePending(context_id);
+        if (context.Work()) {
+          context.SignalWorkDone();
+          if (took) {
+            g_measurement_xma.contexts_backup.fetch_add(1, std::memory_order_relaxed);
           }
         }
-        context.Disable();
-        // [XMA fix] Wait for any in-flight decode on the worker thread before returning.
-        context.Block(false);
       }
+      context.Disable();
+      // [XMA fix] Wait for any in-flight decode on the worker thread before returning.
+      context.Block(false);
     }
     // Measurement only: how long the thread requesting the lock waits for the worker to release the
     // context.
@@ -720,12 +704,11 @@ void XmaDecoder::WriteRegister(uint32_t addr, uint32_t value) {
     // Context clear command.
     // This will reset the given hardware contexts.
     uint32_t base_context_id = (r - XmaRegister::Context0Clear) * 32;
-    for (int i = 0; value && i < 32; ++i, value >>= 1) {
-      if (value & 1) {
-        uint32_t context_id = base_context_id + i;
-        XmaContext& context = contexts_[context_id];
-        context.Clear();
-      }
+    uint32_t index = 0;
+    for (; rex::bit_scan_forward(value, &index); value &= value - 1) {
+      uint32_t context_id = base_context_id + index;
+      XmaContext& context = contexts_[context_id];
+      context.Clear();
     }
   } else {
     // 0601h (1804h) is written to with 0x02000000 and 0x03000000 around a lock

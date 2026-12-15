@@ -36,14 +36,14 @@ class SwitchAudioDriver final : public AudioDriver {
 
   // Output thread only. Folds the oldest queued frame to stereo and adds it to
   // stereo_out (kChannelSamples interleaved pairs), then releases the guest
-  // semaphore for it if release is set (without audio_switch_pump). Returns false,
-  // touching nothing, if no frame is queued.
+  // semaphore for it if release is set (without audio_switch_pump). Returns false
+  // on underrun, even when fading the previous sample to silence.
   bool MixFrameInto(float* stereo_out, const StereoFold& fold, float gain, bool release);
 
-  // Output thread, with audio_switch_pump: frames delivered by the game, not yet mixed, and one more
-  // frame request (a semaphore release).
+  // Output thread only. Request a batch with a single worker notification.
   size_t QueuedFrames();
-  void RequestFrame();
+  void RequestFrames(uint32_t count);
+  uint32_t stalled_ticks = 0;
   // mk9-nx (2026-10-21; port 56): drops the oldest queued frame (audout stopped taking them); false when none is queued.
   bool DropOldestFrame();
 
@@ -52,6 +52,9 @@ class SwitchAudioDriver final : public AudioDriver {
   std::mutex frames_mutex_;
   std::queue<float*> frames_queued_;
   std::stack<float*> frames_unused_;
+  // Per-client history used only by the output thread.
+  float last_stereo_[2]{};
+  bool underrun_ = false;
 };
 
 // audout accepts a single 48 kHz stereo s16 stream per process, while the

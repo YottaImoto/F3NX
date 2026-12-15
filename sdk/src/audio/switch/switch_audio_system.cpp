@@ -93,12 +93,11 @@ constexpr int kOutputThreadPriority = 0x2B;
 constexpr size_t kOutputThreadStack = 0x10000;
 // Bounded so the thread notices shutdown even if the device stops releasing.
 constexpr u64 kWaitTimeoutNs = 100'000'000;
-// audio_switch_pump: one frame (256 samples) every 5.333 ms with absolute deadlines. With this many
-// frames queued or fewer, another one is requested on each tick, and below the minimum one more is
-// requested to catch up (the system clock and the audio clock do not match exactly).
+// One guest block is 256 samples (5.333 ms). The device consumes four at once.
+// Start rebuilding the reserve before a whole device buffer is missing.
 constexpr u64 kPumpIntervalNs = 1'000'000'000ull * SwitchAudioDriver::kChannelSamples / 48000;
 constexpr size_t kTargetQueuedFrames = 6;
-constexpr size_t kMinQueuedFrames = 2;
+constexpr size_t kFadeSamples = 32;  // 0.67 ms at 48 kHz, only at a gap boundary.
 // mk9-nx (2026-10-21; port 56): pump ticks with the queue above its target before the oldest frame is dropped to make
 // room (~0.34 s). Without it, an audout that stops releasing buffers (seen in Ryujinx) stops the game's audio engine
 // altogether, and a game that waits for a voice to drain waits forever (mk9-nx's main-menu freeze).
@@ -144,14 +143,26 @@ void SwitchAudioDriver::SubmitFrame(uint32_t frame_ptr) {
 
 bool SwitchAudioDriver::MixFrameInto(float* stereo_out, const StereoFold& fold, float gain,
                                      bool release) {
-  float* frame;
+  float* frame = nullptr;
   {
     std::lock_guard<std::mutex> guard(frames_mutex_);
-    if (frames_queued_.empty()) {
-      return false;
+    if (!frames_queued_.empty()) {
+      frame = frames_queued_.front();
+      frames_queued_.pop();
     }
-    frame = frames_queued_.front();
-    frames_queued_.pop();
+  }
+  if (!frame) {
+    // Don't repeat a transient or click at an abrupt transition to zero.
+    // Only fade this client. The other clients share stereo_out.
+    if (!underrun_) {
+      for (size_t i = 0; i < kFadeSamples; ++i) {
+        const float scale = float(kFadeSamples - 1 - i) / float(kFadeSamples);
+        stereo_out[2 * i] += last_stereo_[0] * scale;
+        stereo_out[2 * i + 1] += last_stereo_[1] * scale;
+      }
+      underrun_ = true;
+    }
+    return false;
   }
   std::array<float, kChannelSamples * 2> folded;
   bool rest_silent = false;  // blur-nx (2026-11-13, #62)
@@ -166,6 +177,18 @@ bool SwitchAudioDriver::MixFrameInto(float* stereo_out, const StereoFold& fold, 
   }
   if (non_finite != 0) [[unlikely]] {
     RexSwitchPerfAdd(59, non_finite);
+  }
+  if (underrun_) {
+    for (size_t i = 0; i < kFadeSamples; ++i) {
+      const float scale = float(i + 1) / float(kFadeSamples);
+      folded[2 * i] *= scale;
+      folded[2 * i + 1] *= scale;
+    }
+    underrun_ = false;
+  }
+  for (size_t c = 0; c < 2; ++c) {
+    const float last = folded[folded.size() - 2 + c];
+    last_stereo_[c] = std::isfinite(last) ? last : 0.0f;
   }
   for (size_t i = 0; i < folded.size(); ++i) {
     stereo_out[i] += folded[i];
@@ -198,9 +221,12 @@ bool SwitchAudioDriver::DropOldestFrame() {
   return true;
 }
 
-void SwitchAudioDriver::RequestFrame() {
-  // The semaphore has a maximum: if the game does not serve the requests, the excess ones are lost.
-  semaphore_->Release(1, nullptr);
+void SwitchAudioDriver::RequestFrames(uint32_t count) {
+  // Release is all-or-nothing. If some slots are occupied, keep the largest
+  // batch that fits. Never wait on the realtime thread or duplicate a grant.
+  while (count && !semaphore_->Release(static_cast<int>(count), nullptr)) {
+    --count;
+  }
 }
 
 /* --- system ------------------------------------------------------------------ */
@@ -211,7 +237,6 @@ struct SwitchAudioSystem::Output {
   std::atomic<bool> running{false};
   bool pump = false;  // audio_switch_pump, read when audio is opened
   uint32_t frames_per_tick = 1;  // blur-nx (2026-11-13, M-43): audio_switch_pump_pairs: 2
-  uint32_t stalled_ticks = 0;   // port 56 (mk9-nx): PumpTick ticks with the queue above frames_in_queue
   uint64_t dropped_frames = 0;  // port 56 (mk9-nx): frames dropped because audout stopped consuming
   size_t frames_in_queue = kTargetQueuedFrames;  // audio_switch_frames_in_queue, read when audio is opened
   bool audout_initialized = false;
@@ -530,25 +555,29 @@ void SwitchAudioSystem::RetryUnappended() {
 void SwitchAudioSystem::PumpTick() {
   std::lock_guard<std::mutex> guard(drivers_mutex_);
   for (SwitchAudioDriver* driver : drivers_) {
-    // blur-nx (2026-11-13, M-43): a tick asks for frames_per_tick frames (two every 10.7 ms with
-    // audio_switch_pump_pairs), each with the one-frame rule below; those asked this tick are not queued yet.
-    const size_t queued_at_tick = driver->QueuedFrames();
-    for (uint32_t k = 0; k < output_->frames_per_tick; ++k) {
-      const size_t queued = queued_at_tick + k;
-      if (queued <= output_->frames_in_queue) {
-        driver->RequestFrame();
-        output_->stalled_ticks = 0;
-      } else if (++output_->stalled_ticks >= kStalledTicksBeforeDrop && driver->DropOldestFrame()) {
-        // port 56 (mk9-nx): audout is not consuming; keep the game's audio clock running (see kStalledTicksBeforeDrop).
-        driver->RequestFrame();
-        if (output_->dropped_frames++ == 0) {
-          REXLOG_WARN("SwitchAudioSystem: audout stopped consuming frames; dropping the oldest to keep the game's "
-                      "audio running");
-        }
-      }
+    const size_t queued = driver->QueuedFrames();
+    const size_t target = std::max<size_t>(output_->frames_in_queue, kFramesPerBuffer - 1);
+    const uint32_t tick = output_->frames_per_tick;
+    if (queued <= target) {
+      driver->stalled_ticks = 0;
+      // Keep normal pacing near the target. When short by more than one
+      // device buffer, ask for at most one extra block per tick. A second
+      // burst can then use the rebuilt reserve instead of hitting silence.
+      const size_t room = target + 1 - queued;
+      const bool refill = queued < 2 || target - queued > kFramesPerBuffer;
+      const uint32_t count = static_cast<uint32_t>(std::min<size_t>(room, tick + (refill ? 1u : 0u)));
+      driver->RequestFrames(count);
+      continue;
     }
-    if (queued_at_tick < kMinQueuedFrames) {
-      driver->RequestFrame();  // the queue has emptied: one more to catch up
+    // mk9-nx: if audout stops consuming, keep the guest voice clock alive.
+    // Count guest block periods, independently for each registered client.
+    for (uint32_t k = 0; k < tick; ++k) {
+      if (++driver->stalled_ticks < kStalledTicksBeforeDrop || !driver->DropOldestFrame()) continue;
+      driver->RequestFrames(1);
+      if (output_->dropped_frames++ == 0) {
+        REXLOG_WARN("SwitchAudioSystem: audout stopped consuming frames; dropping the oldest to keep the game's "
+                    "audio running");
+      }
     }
   }
 }

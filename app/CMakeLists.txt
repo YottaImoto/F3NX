@@ -234,6 +234,7 @@ set(RENUT_SOURCES
     src/f3_tu3_convert.cpp  # f3-nx 1.0.2: a disc's default.xex (version 1) to title update 3's at load
     src/f3_store_watch.cpp  # f3-nx (2026-12-07): the New Game crash's store watch (F3_STORE_WATCH)
     src/f3_music.cpp  # f3-nx (2026-12-07): music manager trace and the movie hold (f3_music_*)
+    src/f3_gyro.cpp  # f3-nx: BOTW-style ZL gyroscope aiming + F3 menu rows (gyro + pre-HUD post-filter)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)
     # katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO installed at start (reNut upstream's).
     src/renut_engine/dlc_install.cpp
@@ -1187,10 +1188,12 @@ if(REXGLUE_PLATFORM_SWITCH)
     # 2026-11-24 (the user: "make nro 1.0.2"): version 1.0.2, the H.265 / Opus / LZ4-ZXC media, the installer's VFS
     # index, the DLC read in place and the collection screen's tile fix.
     # f3-nx 1.0.3: the physics fix (a hot copy of sub_82A6BBA0 stored a stale vector: tools/ssasr_native_gen.py).
+    # f3-nx 1.0.4: AMD FSR 1 upscaling, pre-HUD FXAA 3.11/CAS/Clarity, soft actor shadows, direct gyroscope aiming,
+    # reorganized settings menu, FNV-NX v1.2 storage/GPU/audio optimizations, and water stencil corruption fix.
     rexglue_switch_add_nro(renut
         NAME "${RENUT_GAME_NAME}"  # port 193: set once, above
         AUTHOR "YottaImoto"  # f3-nx 1.0.0
-        VERSION "1.0.3"
+        VERSION "1.0.4"
         ${RENUT_ICON_ARG})
 endif()
 

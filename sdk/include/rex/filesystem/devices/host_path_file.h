@@ -57,6 +57,8 @@ StatsWindow ReadStatsWindow();
  */
 struct StatsRanges {
   uint64_t hits = 0;
+  uint64_t subreads = 0;
+  uint64_t pair_hits = 0;
   uint64_t failures = 0;
   uint64_t bytes_ram = 0;
   uint64_t bytes_disk = 0;
@@ -146,6 +148,8 @@ class HostPathFile : public File {
   uint32_t filled_window_ = 0;
   uint32_t window_hits_ = 0;
   bool active_window_ = false;
+  bool share_xma_window_ = false;
+  size_t fnv_archive_page_ = 0;
   bool counted_window_ = false;
   // File id inside the RAM cache (0 = this file is not cached). See
   // masseffect_io_cache_mb.

@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 #include <rex/cvar.h>
@@ -55,13 +56,22 @@ size_t StfsContainerFile::ReadRuns(uint8_t* out, size_t byte_offset, size_t leng
   const auto& list = entry_->block_list();
   size_t i = 0;
   size_t src_offset = 0;  // the file offset record i starts at
-  if (byte_offset >= cursor_offset_ && cursor_index_ < list.size()) {
-    i = cursor_index_;
-    src_offset = cursor_offset_;
-  }
-  while (i < list.size() && src_offset + list[i].length <= byte_offset) {
-    src_offset += list[i].length;  // wholly before the read
-    ++i;
+  auto* package = static_cast<StfsContainerDevice*>(entry_->device());
+  if (package->header().metadata.volume_type == XContentVolumeType::kStfs) {
+    // ReadSTFS stores one record per logical block, even for fragmented BSAs.
+    // Only the last record can be short. Physical offsets still come from list.
+    i = byte_offset / StfsContainerDevice::kBlockSize;
+    src_offset = i * StfsContainerDevice::kBlockSize;
+  } else {
+    // SVOD coalesces runs into variable-length records.
+    if (byte_offset >= cursor_offset_ && cursor_index_ < list.size()) {
+      i = cursor_index_;
+      src_offset = cursor_offset_;
+    }
+    while (i < list.size() && src_offset + list[i].length <= byte_offset) {
+      src_offset += list[i].length;  // wholly before the read
+      ++i;
+    }
   }
 
   size_t pos = byte_offset;  // the file offset of out
@@ -106,6 +116,7 @@ static std::mutex g_stfs_read_mutex;
 X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
                                      size_t* out_bytes_read) {
   std::lock_guard<std::mutex> lock(g_stfs_read_mutex);
+  *out_bytes_read = 0;
   if (byte_offset >= entry_->size()) {
     return X_STATUS_END_OF_FILE;
   }
@@ -113,13 +124,98 @@ X_STATUS StfsContainerFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offs
   // the one above (port 57) covers the read-ahead too.
 
   const size_t length = std::min(buffer.size(), entry_->size() - byte_offset);
-  if (length >= kReadAhead) {
+  if (!length) {
+    return X_STATUS_SUCCESS;
+  }
+  const auto holds_read = [byte_offset, length](size_t offset, size_t bytes) {
+    return byte_offset >= offset && length <= bytes &&
+           byte_offset - offset <= bytes - length;
+  };
+  auto* device = static_cast<StfsContainerDevice*>(entry_->device());
+  const bool archive = device->header().metadata.volume_type == XContentVolumeType::kStfs &&
+                       std::string_view(entry_->name()).ends_with(".bsa");
+  if (length > kReadAhead || (length == kReadAhead && !archive)) {
     *out_bytes_read = ReadRuns(buffer.data(), byte_offset, length);
+  } else if (archive) {
+    // Fallout alternates between distant ranges of a BSA. Keep up to 1 MiB
+    // per DLC package, including across closes and reopens of the guest file.
+    auto& windows = device->archive_windows_;
+    // Copy the longest contiguous cached prefix before choosing an LRU
+    // victim. This also handles a read that spans two overlapping windows.
+    size_t done = 0;
+    while (done < length) {
+      const size_t pos = byte_offset + done;
+      auto best = windows.end();
+      size_t available = 0;
+      for (auto it = windows.begin(); it != windows.end(); ++it) {
+        if (it->entry != entry_ || pos < it->offset)
+          continue;
+        const size_t skip = pos - it->offset;
+        if (skip < it->bytes.size() && it->bytes.size() - skip > available) {
+          best = it;
+          available = it->bytes.size() - skip;
+          if (available >= length - done)
+            break;
+        }
+      }
+      if (!available)
+        break;
+      const size_t count = std::min(available, length - done);
+      std::memcpy(buffer.data() + done, best->bytes.data() + (pos - best->offset), count);
+      best->last_used = ++device->archive_window_clock_;
+      done += count;
+    }
+    device->archive_window_hit_bytes_ += done;
+    if (done == length) {
+      const uint64_t hits = ++device->archive_window_hits_;
+      if ((hits & (hits - 1)) == 0) {
+        REXFS_INFO("[stfs] archive read-ahead: {} hits, {} B from RAM, {} window fills, latest '{}'",
+                   hits, device->archive_window_hit_bytes_, device->archive_window_fills_,
+                   entry_->name());
+      }
+    } else {
+      const size_t start = byte_offset + done;
+      const size_t end = byte_offset + length;
+      // A backward seek can leave the entire suffix in another window.
+      // Keep that window alive until the missing prefix has been read.
+      auto suffix = windows.end();
+      for (auto it = windows.begin(); it != windows.end(); ++it) {
+        if (it->entry == entry_ && it->offset > start && it->offset < end &&
+            end - it->offset <= it->bytes.size() &&
+            (suffix == windows.end() || it->offset < suffix->offset))
+          suffix = it;
+      }
+      auto window = windows.end();
+      for (auto it = windows.begin(); it != windows.end(); ++it)
+        if (it != suffix && (window == windows.end() || it->last_used < window->last_used))
+          window = it;
+      const size_t fill = suffix == windows.end() ? std::min(kReadAhead, entry_->size() - start)
+                                                  : suffix->offset - start;
+      window->entry = entry_;
+      window->offset = start;
+      window->bytes.resize(fill);
+      window->bytes.resize(ReadRuns(window->bytes.data(), start, fill));
+      ++device->archive_window_fills_;
+      window->last_used = ++device->archive_window_clock_;
+      const size_t n = std::min(length - done, window->bytes.size());
+      if (n)
+        std::memcpy(buffer.data() + done, window->bytes.data(), n);
+      done += n;
+      if (suffix != windows.end() && n == fill) {
+        // Never append data after a short disk read. Adjacent cache windows
+        // also answer the next identical read through the prefix loop above.
+        const size_t tail = length - done;
+        std::memcpy(buffer.data() + done, suffix->bytes.data(), tail);
+        suffix->last_used = ++device->archive_window_clock_;
+        device->archive_window_hit_bytes_ += tail;
+        done += tail;
+      }
+    }
+    *out_bytes_read = done;
   } else {
     // rr6-nx (2026-11-18): a small read from the read-ahead, filled from its start when it does not hold the whole
     // read (a music track is read front to back, 8 KB at a time: one host read in 32).
-    const bool held = byte_offset >= read_ahead_offset_ &&
-                      byte_offset + length <= read_ahead_offset_ + read_ahead_.size();
+    const bool held = holds_read(read_ahead_offset_, read_ahead_.size());
     if (!held) {
       read_ahead_.resize(std::min(kReadAhead, entry_->size() - byte_offset));
       read_ahead_.resize(ReadRuns(read_ahead_.data(), byte_offset, read_ahead_.size()));

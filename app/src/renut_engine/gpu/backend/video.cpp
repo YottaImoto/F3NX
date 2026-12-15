@@ -55,6 +55,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/depth_resolve_float_ps.spirv.h"  // sasrt-nx (2026-11-08)
 #include "host_shaders/present_ps.spirv.h"
 #include "host_shaders/present_lut_ps.spirv.h"  // vivapinata-nx (2026-11-12)
+#include "host_shaders/f3_fsr1_present_ps.spirv.h"  // f3-nx: AMD FSR 1 EASU scan-out
 #include "host_shaders/present_vs.spirv.h"
 #include "host_shaders/rectangle_list_gs.spirv.h"
 #include "host_shaders/point_sprite_gs.spirv.h"
@@ -69,6 +70,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/target_readback_cs.spirv.h"
 #include "host_shaders/texture_mip_ps.spirv.h"
 #include "host_shaders/resolve_copy_ps.spirv.h"
+#include "host_shaders/resolve_unit_ps.spirv.h"
 #include "host_shaders/stencil_from_colour_ps.spirv.h"  // port 550
 #include "host_shaders/view_fp10_encode_ps.spirv.h"  // halo3-nx
 #include "host_shaders/view_fp10_encode_1x_ps.spirv.h"  // asura-nx
@@ -86,6 +88,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/depth_resolve_float_ps.deko3d.h"  // sasrt-nx (2026-11-08)
 #include "host_shaders/present_ps.deko3d.h"
 #include "host_shaders/present_lut_ps.deko3d.h"  // vivapinata-nx (2026-11-12)
+#include "host_shaders/f3_fsr1_present_ps.deko3d.h"  // f3-nx: AMD FSR 1 EASU scan-out
 #include "host_shaders/present_vs.deko3d.h"
 #include "host_shaders/rectangle_list_gs.deko3d.h"
 #include "host_shaders/point_sprite_gs.deko3d.h"
@@ -100,6 +103,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/target_readback_cs.deko3d.h"
 #include "host_shaders/texture_mip_ps.deko3d.h"
 #include "host_shaders/resolve_copy_ps.deko3d.h"
+#include "host_shaders/resolve_unit_ps.deko3d.h"
 #include "host_shaders/stencil_from_colour_ps.deko3d.h"  // port 550
 #include "host_shaders/view_fp10_encode_ps.deko3d.h"  // halo3-nx
 #include "host_shaders/view_fp10_encode_1x_ps.deko3d.h"  // asura-nx
@@ -118,6 +122,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/depth_resolve_float_ps.dxil.h"  // sasrt-nx (2026-11-08)
 #include "host_shaders/present_ps.dxil.h"
 #include "host_shaders/present_lut_ps.dxil.h"  // vivapinata-nx (2026-11-12)
+#include "host_shaders/f3_fsr1_present_ps.dxil.h"  // f3-nx: AMD FSR 1 EASU scan-out
 #include "host_shaders/present_vs.dxil.h"
 #include "host_shaders/rectangle_list_gs.dxil.h"
 #include "host_shaders/point_sprite_gs.dxil.h"
@@ -132,6 +137,7 @@ bool SsasrPresentComputeOn();
 #include "host_shaders/target_readback_cs.dxil.h"
 #include "host_shaders/texture_mip_ps.dxil.h"
 #include "host_shaders/resolve_copy_ps.dxil.h"
+#include "host_shaders/resolve_unit_ps.dxil.h"
 #include "host_shaders/stencil_from_colour_ps.dxil.h"  // port 550
 #include "host_shaders/view_fp10_encode_ps.dxil.h"  // halo3-nx
 #include "host_shaders/view_fp10_encode_1x_ps.dxil.h"  // asura-nx
@@ -590,6 +596,14 @@ bool BuildPresentPipeline(VideoState &s) {
     if (s.present_lut_pipeline)
       s.present_lut_pipeline->setName("renut present (gamma table)");
   }
+  // f3-nx: AMD FSR 1 EASU scan-out upscaling (optional: falls back to present_ps if unavailable).
+  s.present_fsr1_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(f3_fsr1_present_ps), "f3_fsr1_present_ps");
+  if (s.present_fsr1_ps) {
+    desc.pixelShader = s.present_fsr1_ps.get();
+    s.present_fsr1_pipeline = s.device->createGraphicsPipeline(desc);
+    if (s.present_fsr1_pipeline)
+      s.present_fsr1_pipeline->setName("renut present (FSR 1 EASU)");
+  }
   return true;
 }
 
@@ -597,6 +611,7 @@ bool BuildPresentPipeline(VideoState &s) {
 bool BuildDepthResolvePipelines(VideoState &s) {
   // banjo-nx (2026-10-18): the colour resolves drawn on deko3d (DrawResolveCopy); optional.
   s.resolve_copy_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_copy_ps), "resolve_copy_ps");
+  s.resolve_unit_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(resolve_unit_ps), "resolve_unit_ps");
   // Port 550 (fnxf_xiii-2): a depth target's stencil from the colour over its EDRAM (renut_edram_stencil); optional.
   s.stencil_from_colour_ps =
       CreateHostShader(s.device.get(), RENUT_HOST_SHADER(stencil_from_colour_ps), "stencil_from_colour_ps");

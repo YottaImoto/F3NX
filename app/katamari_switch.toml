@@ -1,14 +1,21 @@
-# Fallout 3 for Nintendo Switch (F3NX) 1.0.3: player settings.
+# Fallout 3 for Nintendo Switch (F3NX) 1.0.4: player settings.
 # The same settings are built into the NRO (app/katamari_switch.toml); this file next to f3nx.nro overrides them.
-msaa_level = 1
+msaa_level_handheld = 1
+msaa_level_docked = 1
+# Soft actor shadows: linear filtering on 32-bit float shadow maps (256x256) instead of point sampling (0 ms GPU cost).
+renut_float32_point_filter = false
 frame_cap = "30"
 input_xbox_layout = false
-# Frame rate counter in the top left corner: true shows it.
+# Frame rate counter in the top left corner: true shows it (can also be toggled in the port menu -> System).
 banjo_show_fps = false
 
-# Logs are off. For a bug report: log_level = "info" and log_file_writer = true (files in logs/ next to the NRO).
+# Logs and diagnostics are off for players. For a bug report: log_level = "info" and log_file_writer = true (files in logs/ next to the NRO).
 log_level = "off"
 log_file_writer = false
+renut_diag_formats = false
+switch_profile_stacks = false
+switch_profile_stacks_ms = 11
+
 # Check at start that default.xex is the build of the game the port is made from (dumps of other regions with the
 # same code are fine). false skips the check (a different build will most likely crash).
 f3_image_check = true
@@ -35,45 +42,75 @@ thread_mutant_acquire_fast = true
 audio_xma_kick_without_lock = true
 audio_xma_kick_wake_idle_only = true
 banjo_xma_frame_cache = true
+audio_switch_frames_in_queue = 24
+audio_switch_pump_frames = 2
 
 # Defaults of the base (made for Katamari) that slow Fallout 3 down, turned off:
 banjo_deko3d_kick_submit = false
 banjo_deko3d_eager_kicks = false
 banjo_display_sync = false
-banjo_renut_smaa = false
 
-# File I/O and caching for fast loads and transitions between locations:
+# Visual pipeline (all options can be toggled live in the port menu -> Display):
+# Pre-HUD single-pass FXAA 3.11 + AMD FidelityFX CAS + Clarity, followed by AMD FSR 1 EASU upscaling.
+banjo_renut_smaa = false
+banjo_renut_smaa_quality = 1
+banjo_renut_smaa_threshold = 0.08
+banjo_renut_smaa_after_ps = ""
+banjo_renut_smaa_also_after_ps = "6CCC50CFFD132933,702F755BD6E667D9,462FECAA6C28D38E"
+banjo_renut_upscale_filter = 0
+f3_fsr1 = true
+
+# Pre-HUD single-pass post-process filter:
+# f3_post_filter: 0=Off, 1=Deblock, 2=FXAA 3.11, 3=Deblock+FXAA; f3_post_filter_strength: 1..5
+# f3_cas_sharpness: 0..5; f3_clarity: 0..2
+f3_post_filter = 2
+f3_post_filter_strength = 2
+f3_cas_sharpness = 1
+f3_clarity = 2
+
+# Direct camera gyroscope aiming (live in menu -> Controls):
+# mode: 0=Off, 1=ZL Aim, 2=Always; sensitivity: 2..30 (10=100%); axis: 0=Auto, 1=Yaw, 2=Roll.
+f3_gyro_mode = 1
+f3_gyro_sensitivity = 11
+f3_gyro_axis = 1
+f3_gyro_invert_x = false
+f3_gyro_invert_y = false
+
+# File I/O and caching for fast loads and transitions between locations (192 MB BSA range cache + sub-reads + STFS read-ahead):
 masseffect_io_windows_max = 32
-masseffect_io_ranges_min_kb = 32
+masseffect_io_ranges_mb = 192
+masseffect_io_ranges_min_kb = 0
+masseffect_io_ranges_max_mb = 64
+fnv_io_range_subreads = true
+fnv_io_stream_reuse = true
 fnv_io_bink_read_ahead = true
 
 # Shaders and GPU:
-# - deko3d_shaders.bin holds 2484 precompiled variants (with copies for every resolution scale);
+# - deko3d_shaders.bin holds precompiled shader variants;
 # - background_compile_share = 20, so the rare new shader does not starve Havok on core 2;
 # - fnv_deko3d_split_draws = 0 (no extra GPU kicks and fence waits).
 banjo_deko3d_background_compile_share = 20
 fnv_deko3d_split_draws = 0
 
-# Resolution, dynamic: handheld 540-720p; docked 720-900p shown at 1080p (the GPU runs at 768 MHz there; 540p on a TV
-# looked bad, and 1080p cost frame rate). The shaders take any height (the scale is a constant they read).
-banjo_renut_smaa_after_ps = ""
+# Resolution, dynamic: handheld 540-684p (upscaled to 720p via FSR 1 EASU for smooth edges and extra GPU headroom);
+# docked 720-900p shown at 1080p via FSR 1 EASU.
 asura_renut_scale_without_composite_list = true
+banjo_renut_render_height_handheld = 684
 banjo_renut_dynamic_resolution_handheld = true
 banjo_renut_dynamic_handheld_low = 540
-banjo_renut_dynamic_handheld_high = 720
+banjo_renut_dynamic_handheld_high = 684
 banjo_renut_render_height_docked = 900
 banjo_renut_display_height_docked = 1080
 banjo_renut_dynamic_resolution_docked = true
 banjo_renut_dynamic_docked_low = 720
 banjo_renut_dynamic_docked_high = 900
 banjo_renut_dynamic_gpu_ms = 31.0
-# Quick changes: the GPU's time followed in about 0.2 s (was 0.5 s); down 0.5 s after the last change (was 5 s), and
-# straight to a height with room (not one that just fits, which was often over again: another wait); up after 1 s of
-# room, straight to the highest height with 3 ms of room, not one step a second.
+# Hold the GPU budget during CPU stalls. Rise one step at a time with 3 ms of headroom.
+sasrt_dynamic_cpu_aware = false
 banjo_renut_dynamic_average_weight = 0.15
 banjo_renut_dynamic_down_s = 0.5
-banjo_renut_dynamic_down_to_room = true
-sasrt_dynamic_up_one_step = false
+banjo_renut_dynamic_down_to_room = false
+sasrt_dynamic_up_one_step = true
 sasrt_dynamic_up_room_ms = 3.0
 
 [input_p1]

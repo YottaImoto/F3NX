@@ -206,6 +206,8 @@ void LatchResolutionScaleLocked();
 // banjo-nx (2026-10-28, GPU block, banjo_renut_dynamic_height_handheld): a frame's GPU time (render thread), which
 // decides the handheld height the next LatchResolutionScaleLocked takes.
 void NoteGpuFrameForDynamicResolution(double gpu_ms);
+// f3-nx: marks that a 3D gameplay composite ran recently so UI/Wait/Pip-Boy/pause menus do not bounce dynamic res.
+void NoteSceneCompositeFrame();
 
 // banjo-nx (2026-10-21, internal resolution, the user's request: banjo_renut_render_height_handheld / _docked): on
 // deko3d the 3D image is drawn at the internal resolution (ResolutionScale: 648p handheld, 900p docked with the tomls'

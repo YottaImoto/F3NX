@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <array>
+
 #include <rex/filesystem/devices/stfs_xbox.h>
 
 #include <map>
@@ -89,6 +91,22 @@ class StfsContainerDevice : public Device {
   }
 
  private:
+  friend class StfsContainerFile;
+
+  // Read-only archive windows are shared by all handles to this package.
+  // The STFS read mutex also protects these windows.
+  struct ArchiveWindow {
+    const StfsContainerEntry* entry = nullptr;
+    size_t offset = 0;
+    std::vector<uint8_t> bytes;
+    uint64_t last_used = 0;
+  };
+  std::array<ArchiveWindow, 4> archive_windows_;
+  uint64_t archive_window_clock_ = 0;
+  uint64_t archive_window_hits_ = 0;
+  uint64_t archive_window_hit_bytes_ = 0;
+  uint64_t archive_window_fills_ = 0;
+
   const uint32_t kBlocksPerHashLevel[3] = {170, 28900, 4913000};
   const uint32_t kEndOfChain = 0xFFFFFF;
   const uint32_t kEntriesPerDirectoryBlock = kBlockSize / sizeof(StfsDirectoryEntry);

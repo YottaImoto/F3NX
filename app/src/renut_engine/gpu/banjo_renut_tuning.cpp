@@ -463,6 +463,8 @@ REXCVAR_DEFINE_INT32(banjo_renut_upscale_filter, 0, "Banjo/Enhancements",
                      "(2026-10-21): 0 = bilinear (one sample a pixel: the cheapest; the user's choice, every config), "
                      "1 = bicubic Catmull-Rom (five bilinear samples a pixel, sharper)")
     .range(0, 1);
+REXCVAR_DEFINE_BOOL(f3_fsr1, true, "F3",
+                    "AMD FidelityFX Super Resolution 1 (EASU) upscaling when rendering below display resolution (live)");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_smaa_compare_s, 0, "Banjo/Diagnostics",
                      "banjo_renut_smaa comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
                      "before and after SMAA (the HUD not drawn yet) as capturas/smaa_NNN_off.tga and _on.tga next to "
@@ -2209,6 +2211,7 @@ int32_t RenderHeightHandheld() { return REXCVAR_GET(banjo_renut_render_height_ha
 int32_t RenderHeightDocked() { return REXCVAR_GET(banjo_renut_render_height_docked); }
 int32_t DisplayHeightDocked() { return REXCVAR_GET(banjo_renut_display_height_docked); }
 int UpscaleFilter() { return REXCVAR_GET(banjo_renut_upscale_filter); }
+bool Fsr1On() { return REXCVAR_GET(f3_fsr1); }
 bool HostMipsOn() {
   static const bool on = REXCVAR_GET(banjo_renut_host_mips);
   return on;

@@ -301,6 +301,7 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} depth_resolve_float_ps ps_6_0)  # sasrt-nx (2026-11-08, sasrt_gpu_depth_resolve_float_ps)
     renut_host_shader(${TARGET} texture_mip_ps ps_6_0)
     renut_host_shader(${TARGET} resolve_copy_ps ps_6_0)  # banjo-nx (2026-10-18)
+    renut_host_shader(${TARGET} resolve_unit_ps ps_6_0)  # fnv-nx v1.2: unit-scale colour resolve (no scale multiply)
     renut_host_shader(${TARGET} stencil_from_colour_ps ps_6_0)  # port 550 (fnxf_xiii-2): renut_edram_stencil
     renut_host_shader(${TARGET} view_fp10_encode_ps ps_6_0)  # halo3-nx (2026-11-03)
     renut_host_shader(${TARGET} view_fp10_encode_1x_ps ps_6_0)  # asura-nx (asura_renut_view_sync_32bpp)
@@ -327,6 +328,9 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} smaa_edge_ref_ps ps_6_0)
     renut_host_shader(${TARGET} smaa_edge_quad_ps ps_6_0)  # sasrt-nx (2026-12-03, sasrt_gpu_smaa_quad_edges)
     renut_host_shader(${TARGET} smaa_edge_quad_verify_ps ps_6_0)  # sasrt-nx (2026-12-03, its diagnostic)
+    renut_host_shader(${TARGET} f3_post_filter_ps ps_6_0)  # f3-nx: pre-HUD deblock / FXAA / CAS / clarity filter
+    renut_host_shader(${TARGET} f3_fsr1_easu_ps ps_6_0 ffx_fsr1/ffx_a.h ffx_fsr1/ffx_fsr1.h)  # f3-nx: AMD FSR 1 EASU (UI scale)
+    renut_host_shader(${TARGET} f3_fsr1_present_ps ps_6_0 ffx_fsr1/ffx_a.h ffx_fsr1/ffx_fsr1.h)  # f3-nx: AMD FSR 1 EASU (present scan-out)
     # banjo-nx (2026-10-21, internal resolution): the 3D image scaled to the display's resolution (render/ui_scale.cpp).
     renut_host_shader(${TARGET} ui_upscale_ps ps_6_0)
     renut_host_shader(${TARGET} ui_upscale_bicubic_ps ps_6_0)

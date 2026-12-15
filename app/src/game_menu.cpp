@@ -438,127 +438,170 @@ void SplitRow(std::vector<Setting>& s, const std::string& key, bool per_mode, co
   }
 }
 
-std::vector<Setting> MakeSettings(const std::string& file) {
-  std::vector<Setting> s;
-  auto add = [&](int label, std::string key, bool restart, std::vector<Choice> choices, int def, std::string help,
-                 bool always_in_file = true) {
-    // renut-ultimate (2026-11-19, port 189; sasrt-nx's): no row for a key this build does not define (Katamari's
-    // frame_cap in a port that took app/src/katamari_keys.cpp out; four_core_mode and the Joy-Con keys off the Switch),
-    // so a port needs no edit here. The file keeps any such line as it is.
+struct CategoryTabs {
+  std::vector<Setting> display;
+  std::vector<Setting> controls;
+  std::vector<Setting> system;
+};
+
+CategoryTabs MakeCategorySettings(const std::string& file) {
+  CategoryTabs out;
+  const bool ru = (g_lang == 6);
+  auto on_off = [] { return std::vector<Choice>{C(Tr(C_ON), "true", "true"), C(Tr(C_OFF), "false", "false")}; };
+  auto append_to = [](std::vector<Setting>& dst, std::string label, std::string key, bool restart,
+                      std::vector<Choice> choices, int def, std::string help, bool always_in_file = true,
+                      bool apply_on_close = false) {
     if (!rex::cvar::GetFlagInfo(key))
       return;
     Setting x;
-    x.label = Tr(label);
+    x.label = std::move(label);
     x.key = std::move(key);
     x.restart = restart;
     x.choices = std::move(choices);
     x.default_choice = def;
     x.help = std::move(help);
     x.always_in_file = always_in_file;
-    s.push_back(std::move(x));
+    x.apply_on_close = apply_on_close;
+    dst.push_back(std::move(x));
   };
-  auto on_off = [] { return std::vector<Choice>{C(Tr(C_ON), "true", "true"), C(Tr(C_OFF), "false", "false")}; };
-  // The languages by their own names (the file's value in English).
-  std::vector<Choice> languages = {Q(Tr(C_SYSTEM), "System")};
-  for (int i = 0; i < kMenuLanguages; ++i)
-    languages.push_back(Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]));
-  add(T_LANGUAGE, "language", true, languages, 0, Tr(H_LANGUAGE));
-  // pgr3-nx (2026-12-01): "Game" first, the default: the game's own presentation interval (katamari_keys.cpp).
-  add(T_FRAMERATE, "frame_cap", false,
-      {Q("Game", "Game"), Q("30 fps", "30"), Q("60 fps", "60"), Q(Tr(C_OFF), "Off")}, 0, Tr(H_FRAMERATE));
-  add(T_HANDHELD, "banjo_renut_render_height_handheld", false,
-      {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
-       C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
-      5, Tr(H_HANDHELD));
-  // rr6-nx (2026-11-22, the user: "a separate toggle for handheld and docked dynamic resolution"): each mode's switch
-  // under its fixed resolution; the help says its range (banjo_renut_dynamic_*_low / _high, as set).
-  const auto lines = [](const char *key) { return std::atoi(rex::cvar::GetFlagByName(key).c_str()); };
-  add(T_DYN_HANDHELD, "banjo_renut_dynamic_resolution_handheld", false, on_off(), 1,
-      TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"), lines("banjo_renut_dynamic_handheld_high")));
-  add(T_DOCKED, "banjo_renut_render_height_docked", false,
-      {C("1280x720", "720", "720"), C("1408x792", "792", "792"), C("1536x864", "864", "864"),
-       C("1600x900", "900", "900"), C("1664x936", "936", "936"), C("1728x972", "972", "972"),
-       C("1792x1008", "1008", "1008"), C("1920x1080", "1080", "1080")},
-      5, Tr(H_DOCKED));
-  add(T_DYN_DOCKED, "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
-      TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"), lines("banjo_renut_dynamic_docked_high")));
-  // ssasr-nx (2026-11-28, the user: "could we also add an option in the games config in game menu to adjust the gamma
-  // or something like that because it's so bright"): ssasr_brightness (present.cpp), -5 darker to +3 brighter, live.
-  // Only where the key is defined (the add above skips it elsewhere).
+
+  // ---- Tab 0: Display (Изображение) ----
+  const auto lines = [](const char* key) { return std::atoi(rex::cvar::GetFlagByName(key).c_str()); };
+  append_to(out.display, Tr(T_FRAMERATE), "frame_cap", false,
+            {Q("Game", "Game"), Q("30 fps", "30"), Q("60 fps", "60"), Q(Tr(C_OFF), "Off")}, 1, Tr(H_FRAMERATE));
+  append_to(out.display, Tr(T_HANDHELD), "banjo_renut_render_height_handheld", false,
+            {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
+             C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
+            5, Tr(H_HANDHELD), true, true);
+  append_to(out.display, Tr(T_DYN_HANDHELD), "banjo_renut_dynamic_resolution_handheld", false, on_off(), 0,
+            TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"),
+                 lines("banjo_renut_dynamic_handheld_high")),
+            true, true);
+  append_to(out.display, Tr(T_DOCKED), "banjo_renut_render_height_docked", false,
+            {C("1280x720", "720", "720"), C("1408x792", "792", "792"), C("1536x864", "864", "864"),
+             C("1600x900", "900", "900"), C("1664x936", "936", "936"), C("1728x972", "972", "972"),
+             C("1792x1008", "1008", "1008"), C("1920x1080", "1080", "1080")},
+            3, Tr(H_DOCKED), true, true);
+  append_to(out.display, Tr(T_DYN_DOCKED), "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
+            TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"), lines("banjo_renut_dynamic_docked_high")),
+            true, true);
+  append_to(out.display, ru ? "FSR 1 апскейлинг" : "FSR 1 upscaling", "f3_fsr1", false, on_off(), 0,
+            ru ? "AMD FidelityFX FSR 1 (EASU): чётко масштабирует кадр при динамическом разрешении (540-684p -> 720p, док -> 1080p)."
+               : "AMD FidelityFX FSR 1 (EASU): sharp edge-adaptive upscaling when rendering below display resolution.");
+  append_to(out.display, Tr(T_SMAA), "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
+  append_to(out.display, Tr(T_MSAA), "msaa_level", false,
+            {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, 0, Tr(H_MSAA), true, true);
+  {
+    const ModeText& mode = kModeText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
+    SplitRow(out.display, "banjo_renut_smaa", banjo::renut_gpu::SmaaPerMode(), mode);
+    SplitRow(out.display, "msaa_level", banjo::renut_gpu::MsaaPerMode(), mode);
+  }
+  append_to(out.display, ru ? "Пост-фильтр 3D" : "3D Post-Filter", "f3_post_filter", false,
+            {C(Tr(C_OFF), "0", "0"), C(ru ? "Деблок" : "Deblock", "1", "1"), C("FXAA", "2", "2"),
+             C(ru ? "Деблок + FXAA" : "Deblock + FXAA", "3", "3")},
+            1,
+            ru ? "1-проходный фильтр до HUD (текст и интерфейс чёткие). FXAA экономит ~1.5-2 мс GPU вместо SMAA."
+               : "Single-pass pre-HUD filter (keeps HUD sharp). FXAA saves ~1.5-2 ms GPU compared to 3-pass SMAA.");
+  append_to(out.display, ru ? "Сила деблокинга" : "Deblock strength", "f3_post_filter_strength", false,
+            {C("1", "1", "1"), C("2", "2", "2"), C("3", "3", "3"), C("4", "4", "4"), C("5", "5", "5")}, 1,
+            ru ? "Сила сглаживания квадратов на текстурах/NPC (1 = мягко, 2 = баланс, 5 = сильно)."
+               : "Strength of edge-preserving block smoothing on textures/NPCs (1 = subtle, 2 = balanced, 5 = strong).");
+  append_to(out.display, ru ? "Резкость CAS" : "CAS sharpening", "f3_cas_sharpness", false,
+            {C(Tr(C_OFF), "0", "0"), C("20%", "1", "1"), C("40%", "2", "2"), C("60%", "3", "3"),
+             C("80%", "4", "4"), C("100%", "5", "5")},
+            2,
+            ru ? "AMD FidelityFX CAS: адаптивная резкость мелких деталей до HUD без ореолов и почти без нагрузки."
+               : "AMD FidelityFX CAS: contrast-adaptive pre-HUD sharpening without halos at near-zero GPU cost.");
+  append_to(out.display, ru ? "Чёткость и цвета" : "Clarity & tone", "f3_clarity", false,
+            {C(Tr(C_OFF), "0", "0"), C(ru ? "Мягкая" : "Subtle", "1", "1"),
+             C(ru ? "Насыщенная" : "Vivid", "2", "2")},
+            0,
+            ru ? "Лёгкий микроконтраст и ослабление зелёной дымки Xbox 360 (0 мс GPU)."
+               : "Subtle filmic contrast and gentle green-haze reduction (zero GPU cost).");
   {
     std::vector<Choice> steps;
     for (int b = -5; b <= 3; ++b)
       steps.push_back(C(b > 0 ? "+" + std::to_string(b) : std::to_string(b), std::to_string(b), std::to_string(b)));
-    add(T_BRIGHTNESS, "ssasr_brightness", false, std::move(steps), 5, Tr(H_BRIGHTNESS));  // 0
+    append_to(out.display, Tr(T_BRIGHTNESS), "ssasr_brightness", false, std::move(steps), 5, Tr(H_BRIGHTNESS));
   }
-  add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
-  add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
-  // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
-  // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
-#if defined(KATAMARI_BUILTIN_CONFIG)
-  constexpr int kMsaaDefault = 2;
-#else
-  constexpr int kMsaaDefault = 0;
-#endif
-  add(T_MSAA, "msaa_level", false, {C(Tr(C_OFF), "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, kMsaaDefault,
-      Tr(H_MSAA));
-  // Port 540 (pgr3-nx): MSAA and SMAA per console mode, when the per-mode keys rule (else the rows above stay as they
-  // are: they write the keys that are read).
+  append_to(out.display, ru ? "Мягкие тени" : "Soft shadows", "renut_float32_point_filter", true,
+            {C(Tr(C_ON), "false", "false"), C(Tr(C_OFF), "true", "true")}, 0,
+            ru ? "Линейная фильтрация теней персонажей (убирает квадратные края теней без потери FPS). Нужен перезапуск."
+               : "Linear filtering on actor shadow maps (smooths blocky shadow edges at zero FPS cost). Restart to apply.");
+
+  // ---- Tab 1: Controls (Управление) ----
+  append_to(out.controls, ru ? "Гироскоп" : "Gyroscope", "f3_gyro_mode", false,
+            {C(Tr(C_OFF), "0", "0"), C(ru ? "Прицел ZL" : "ZL Aim", "1", "1"),
+             C(ru ? "Всегда вкл" : "Always On", "2", "2")},
+            1,
+            ru ? "Линейное прицеливание гироскопом 1:1: при удержании ZL или всегда."
+               : "Linear 1:1 gyroscope aiming: active while holding ZL or always on.");
   {
-    const ModeText& mode = kModeText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
-    SplitRow(s, "banjo_renut_smaa", banjo::renut_gpu::SmaaPerMode(), mode);
-    SplitRow(s, "msaa_level", banjo::renut_gpu::MsaaPerMode(), mode);
+    std::vector<Choice> sens;
+    for (int v = 2; v <= 30; ++v) {
+      const std::string num = std::to_string(v);
+      sens.push_back(C(std::to_string(v * 10) + "%", num, num));
+    }
+    append_to(out.controls, ru ? "Чувств. гироскопа" : "Gyro sensitivity", "f3_gyro_sensitivity", false,
+              std::move(sens), 8,
+              ru ? "Чувствительность гироскопа (100% — стандарт). Изменяется сразу."
+                 : "Gyroscope sensitivity (100% default). Applied immediately.");
   }
-  // blur-nx (2026-11-18, the user: "make 4 core mode an option ... on by default and a warning that it is highly
-  // reccomended to be left on").
-  add(T_FOURCORE, "four_core_mode", true, on_off(), 0, Tr(H_FOURCORE));
-  add(T_XBOXLAYOUT, "input_xbox_layout", false, on_off(), 0, Tr(H_XBOXLAYOUT));
-  add(T_SIDEWAYS, "input_joycon_sideways", false, on_off(), 0, Tr(H_SIDEWAYS));
-  add(T_SIDEWAYS_STICK, "input_joycon_sideways_stick", false, on_off(), 0, Tr(H_SIDEWAYS_STICK));
-  // Port 540 (pgr3-nx): the right stick as the accelerator (input_right_stick_throttle; off by default; live). Only where
-  // the key is defined (the Switch's input driver).
-  if (rex::cvar::GetFlagInfo("input_right_stick_throttle")) {
-    const ThrottleText& tt = kThrottleText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
-    Setting x;
-    x.label = tt.label;
-    x.key = "input_right_stick_throttle";
-    x.help = tt.help;
-    x.choices = {C(Tr(C_OFF), "false", "false"), C(Tr(C_ON), "true", "true")};
-    x.default_choice = 0;
-    x.always_in_file = false;
-    s.push_back(std::move(x));
-  }
-  // blur-nx (2026-11-18, the user: "add an option to the config please exposed to the user to change the button config
-  // combo to open the menu"): input_menu_combo; any other set in the file shows as it is written.
-  add(T_MENUBUTTONS, "input_menu_combo", false,
-      {Q("A+B+X+Y+L+R", "A+B+X+Y+L+R"), Q("L+R+(-)", "L+R+MINUS"), Q("L+R+(+)", "L+R+PLUS"),
-       Q("ZL+ZR+(-)", "ZL+ZR+MINUS"), Q(Tr(C_STICKS), "LSTICK+RSTICK")},
-      0, TrS(H_MENUBUTTONS, file.c_str()));
-  // blur-nx (2026-11-18, the user's requests): the menu's colour and font, both at once.
-  add(T_MENUCOLOR, "menu_color", false,
-      {Q(Tr(C_GREEN), "Green"), Q(Tr(C_YELLOW), "Yellow"), Q(Tr(C_RED), "Red"), Q(Tr(C_BLUE), "Blue"),
-       Q(Tr(C_PURPLE), "Purple"), Q(Tr(C_PINK), "Pink"), Q(Tr(C_ORANGE), "Orange"), Q(Tr(C_WHITE), "White"),
-       Q(Tr(C_RAINBOW), "Rainbow")},
-      0, Tr(H_MENUCOLOR));
-  for (Setting& x : s)  // the render targets are made anew for these: once, when the menu closes
-    if (x.key == "banjo_renut_render_height_handheld" || x.key == "banjo_renut_render_height_docked" ||
-        x.key == "banjo_renut_dynamic_resolution_handheld" || x.key == "banjo_renut_dynamic_resolution_docked" ||
-        x.key == "msaa_level" || x.key == "msaa_level_handheld" || x.key == "msaa_level_docked")
-      x.apply_on_close = true;
-  add(T_MENUFONT, "menu_font", false,
-      {Q(Tr(C_SYSTEM), "System"), Q(Tr(C_PIXEL), "Pixel"), Q("Roboto", "Roboto"), Q("Karla", "Karla"),
-       Q("Cousine", "Cousine")},
-      0, Tr(H_MENUFONT));
-  // Port 180 (the user, 2026-11-18): menu_background_opacity, under the colour and the font; Right: more solid.
+  append_to(out.controls, ru ? "Ось гироскопа (X)" : "Gyro horizontal axis", "f3_gyro_axis", false,
+            {C(ru ? "Авто" : "Auto", "0", "0"), C(ru ? "Поворот (Yaw)" : "Yaw", "1", "1"),
+             C(ru ? "Наклон (Roll)" : "Roll", "2", "2")},
+            1,
+            ru ? "Авто фиксирует наклон при нажатии ZL. В постоянном режиме следит за наклоном."
+               : "Auto locks the current tilt on ZL press and tracks tilt in Always On mode.");
+  append_to(out.controls, ru ? "Инверсия гиро X" : "Invert gyro X", "f3_gyro_invert_x", false, on_off(), 1,
+            ru ? "Инвертировать горизонтальное вращение гироскопа."
+               : "Invert horizontal gyroscope aiming.");
+  append_to(out.controls, ru ? "Инверсия гиро Y" : "Invert gyro Y", "f3_gyro_invert_y", false, on_off(), 1,
+            ru ? "Инвертировать вертикальный наклон гироскопа."
+               : "Invert vertical gyroscope aiming.");
+  append_to(out.controls, Tr(T_RUMBLE), "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
+  append_to(out.controls, Tr(T_XBOXLAYOUT), "input_xbox_layout", false, on_off(), 1, Tr(H_XBOXLAYOUT));
+
+  // ---- Tab 3: System (Система) ----
+  std::vector<Choice> languages = {Q(Tr(C_SYSTEM), "System")};
+  for (int i = 0; i < kMenuLanguages; ++i)
+    languages.push_back(Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]));
+  append_to(out.system, Tr(T_LANGUAGE), "language", true, std::move(languages), 0, Tr(H_LANGUAGE));
+  append_to(out.system, Tr(T_FOURCORE), "four_core_mode", true, on_off(), 0, Tr(H_FOURCORE));
+  append_to(out.system, ru ? "Счётчик FPS" : "Show FPS", "banjo_show_fps", true, on_off(), 1,
+            ru ? "Показывать счётчик FPS и времени GPU в углу экрана. Нужен перезапуск."
+               : "Show the FPS and GPU frame-time overlay. Takes effect on next launch.");
+  append_to(out.system, Tr(T_MENUBUTTONS), "input_menu_combo", false,
+            {Q("A+B+X+Y+L+R", "A+B+X+Y+L+R"), Q("L+R+(-)", "L+R+MINUS"), Q("L+R+(+)", "L+R+PLUS"),
+             Q("ZL+ZR+(-)", "ZL+ZR+MINUS"), Q(Tr(C_STICKS), "LSTICK+RSTICK")},
+            0, TrS(H_MENUBUTTONS, file.c_str()));
+  append_to(out.system, Tr(T_MENUCOLOR), "menu_color", false,
+            {Q(Tr(C_GREEN), "Green"), Q(Tr(C_YELLOW), "Yellow"), Q(Tr(C_RED), "Red"), Q(Tr(C_BLUE), "Blue"),
+             Q(Tr(C_PURPLE), "Purple"), Q(Tr(C_PINK), "Pink"), Q(Tr(C_ORANGE), "Orange"), Q(Tr(C_WHITE), "White"),
+             Q(Tr(C_RAINBOW), "Rainbow")},
+            0, Tr(H_MENUCOLOR));
+  append_to(out.system, Tr(T_MENUFONT), "menu_font", false,
+            {Q(Tr(C_SYSTEM), "System"), Q(Tr(C_PIXEL), "Pixel"), Q("Roboto", "Roboto"), Q("Karla", "Karla"),
+             Q("Cousine", "Cousine")},
+            0, Tr(H_MENUFONT));
   {
     std::vector<Choice> opacity;
     for (int p = 0; p <= 100; p += 10)
       opacity.push_back(C(std::to_string(p) + " %", std::to_string(p), std::to_string(p)));
-    add(T_MENUOPACITY, "menu_background_opacity", false, std::move(opacity), 8, Tr(H_MENUOPACITY));  // 80 %
+    append_to(out.system, Tr(T_MENUOPACITY), "menu_background_opacity", false, std::move(opacity), 8,
+              Tr(H_MENUOPACITY));
   }
-  if (g_game_rows)  // banjo-nx (2026-11-19): the game's own rows (game_menu.h)
-    g_game_rows(s, g_lang, file);
-  return s;
+  if (g_game_rows)
+    g_game_rows(out.system, g_lang, file);
+  return out;
+}
+
+std::vector<Setting> MakeSettings(const std::string& file) {
+  CategoryTabs c = MakeCategorySettings(file);
+  std::vector<Setting> all = std::move(c.display);
+  all.insert(all.end(), std::make_move_iterator(c.controls.begin()), std::make_move_iterator(c.controls.end()));
+  all.insert(all.end(), std::make_move_iterator(c.system.begin()), std::make_move_iterator(c.system.end()));
+  return all;
 }
 
 struct XboxButton {
@@ -644,11 +687,17 @@ bool Pressed(ImGuiKey a, ImGuiKey b = ImGuiKey_None, ImGuiKey c = ImGuiKey_None,
          (c != ImGuiKey_None && ImGui::IsKeyPressed(c, repeat));
 }
 
-// The tabs' names in the menu's language (DrawTabs).
+// The tabs' names in the menu's language (DrawTabs): Display, Controls, Buttons, System, Achievements.
 std::string TabName(int i) {
-  if (i == 0) return Tr(T_TAB_SETTINGS);
-  if (i == 1) return Tr(T_TAB_ACHIEVEMENTS);
-  return TrD(T_TAB_CONTROLS, i - 1);
+  const bool ru = (g_lang == 6);
+  switch (i) {
+    case 0: return ru ? "Изображение" : "Display";
+    case 1: return ru ? "Управление" : "Controls";
+    case 2: return ru ? "Кнопки" : "Buttons";
+    case 3: return ru ? "Система" : "System";
+    case 4: return Tr(T_TAB_ACHIEVEMENTS);
+    default: return "";
+  }
 }
 
 }  // namespace
@@ -807,9 +856,10 @@ void GameMenuDialog::Open() {
 
 void GameMenuDialog::BeginClose() {
   // The heavy live settings (the resolutions, MSAA) take their last choice now, once.
-  for (Setting& s : settings_)
-    if (s.apply_on_close && s.dirty)
-      Apply(s);
+  for (auto& tab : tabs_)
+    for (Setting& s : tab)
+      if (s.apply_on_close && s.dirty)
+        Apply(s);
   Save();
   state_ = State::kClosing;
   REXLOG_INFO("game menu: closed");
@@ -835,16 +885,20 @@ void GameMenuDialog::Relabel() {
         to[i].choices[j].label = from[i].choices[j].label;
     }
   };
-  copy(settings_, MakeSettings(config_path_.filename().string()));
-  for (int p = 0; p < 4; ++p)
-    copy(controls_[p], MakeControls(p));
+  CategoryTabs fresh = MakeCategorySettings(config_path_.filename().string());
+  copy(tabs_[kDisplay], fresh.display);
+  copy(tabs_[kControls], fresh.controls);
+  copy(tabs_[kButtons], MakeControls(0));
+  copy(tabs_[kSystem], fresh.system);
 }
 
 void GameMenuDialog::LoadValues() {
   if (!loaded_) {
-    settings_ = MakeSettings(config_path_.filename().string());
-    for (int p = 0; p < 4; ++p)
-      controls_[p] = MakeControls(p);
+    CategoryTabs fresh = MakeCategorySettings(config_path_.filename().string());
+    tabs_[kDisplay] = std::move(fresh.display);
+    tabs_[kControls] = std::move(fresh.controls);
+    tabs_[kButtons] = MakeControls(0);
+    tabs_[kSystem] = std::move(fresh.system);
   }
   auto load = [&](Setting& s) {
     if (s.key == kResetKey)
@@ -859,24 +913,20 @@ void GameMenuDialog::LoadValues() {
     if (!loaded_)
       s.running = s.value;
   };
-  for (Setting& s : settings_)
-    load(s);
-  for (auto& player : controls_)
-    for (Setting& s : player)
+  for (auto& tab : tabs_)
+    for (Setting& s : tab)
       load(s);
   loaded_ = true;
 }
 
 void GameMenuDialog::Change(Setting& s, int step) {
   if (s.key == kResetKey) {
-    for (auto& player : controls_)
-      if (&player.back() == &s)
-        for (Setting& b : player)
-          if (b.key != kResetKey && b.value != b.default_choice) {
-            b.value = b.default_choice;
-            b.dirty = true;
-            Apply(b);
-          }
+    for (Setting& b : tabs_[kButtons])
+      if (b.key != kResetKey && b.value != b.default_choice) {
+        b.value = b.default_choice;
+        b.dirty = true;
+        Apply(b);
+      }
     return;
   }
   const int n = int(s.choices.size());
@@ -930,10 +980,8 @@ void GameMenuDialog::Save() {
       e.toml = s.choices[size_t(s.value)].toml;
     edits.push_back(std::move(e));
   };
-  for (Setting& s : settings_)
-    collect(s);
-  for (auto& player : controls_)
-    for (Setting& s : player)
+  for (auto& tab : tabs_)
+    for (Setting& s : tab)
       collect(s);
   if (edits.empty())
     return;
@@ -960,13 +1008,11 @@ bool GameMenuDialog::AnyButtonDown() const {
 }
 
 int GameMenuDialog::RowCount() const {
-  if (tab_ == kSettings)
-    return int(settings_.size());
   if (tab_ == kAchievements) {
     rex::system::AchievementManager* manager = Achievements();
     return manager ? int(manager->ListAchievements().size()) : 0;
   }
-  return int(controls_[tab_ - kP1].size());
+  return int(tabs_[tab_].size());
 }
 
 void GameMenuDialog::OnDraw(ImGuiIO& io) {
@@ -1026,7 +1072,7 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
       }
       row = std::clamp(row, 0, rows - 1);
       if (tab_ != kAchievements) {
-        Setting& s = tab_ == kSettings ? settings_[size_t(row)] : controls_[tab_ - kP1][size_t(row)];
+        Setting& s = tabs_[tab_][size_t(row)];
         // Confirm by the layout, as ImGui's own (ApplyEntry): the bottom button with the Xbox layout, else A.
         const ImGuiKey confirm = io.ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
         if (Pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow))
@@ -1085,12 +1131,10 @@ void GameMenuDialog::OnDraw(ImGuiIO& io) {
                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar);
     if (!font)
       ImGui::SetWindowFontScale(scale);
-    if (tab_ == kSettings)
-      DrawSettingsRows(settings_, false, 0);
-    else if (tab_ == kAchievements)
+    if (tab_ == kAchievements)
       DrawAchievements();
     else
-      DrawSettingsRows(controls_[tab_ - kP1], true, tab_ - kP1);
+      DrawSettingsRows(tabs_[tab_], tab_ == kButtons, 0);
     ImGui::EndChild();
     DrawFooter(footer_here);
   }
@@ -1366,21 +1410,19 @@ namespace {
 }  // namespace
 
 // The chosen row's help (and whether it is the four-core warning).
-static const std::string* HelpOf(int tab, const int* rows, const std::vector<GameMenuDialog::Setting>& settings,
-                                 const std::vector<GameMenuDialog::Setting>* controls, bool* warning) {
+static const std::string* HelpOf(int tab, const int* rows, const std::vector<GameMenuDialog::Setting>* tabs,
+                                 bool* warning) {
   if (warning)
     *warning = false;
-  if (tab == 0 && rows[0] < int(settings.size())) {
+  if (tab >= 0 && tab < 4 && rows[tab] < int(tabs[tab].size())) {
     if (warning)
-      *warning = settings[size_t(rows[0])].key == "four_core_mode";
-    return &settings[size_t(rows[0])].help;
+      *warning = tabs[tab][size_t(rows[tab])].key == "four_core_mode";
+    return &tabs[tab][size_t(rows[tab])].help;
   }
-  if (tab >= 2 && tab < 6 && rows[tab] < int(controls[tab - 2].size()))
-    return &controls[tab - 2][size_t(rows[tab])].help;
   return nullptr;
 }
 
-// The footer: the chosen row's help, then the * note (the Settings tab) and the buttons, on one line when they fit
+// The footer: the chosen row's help, then the * note (tabs with restart settings) and the buttons, on one line when they fit
 // side by side, else on two. Its height is the same on every tab (the window's too): the tallest help of any row, and
 // the note's line whether shown or not. Little padding (the user: "get rid of some white space at the bottom").
 float GameMenuDialog::FooterHeight(float width) const {
@@ -1392,8 +1434,8 @@ float GameMenuDialog::FooterHeight(float width) const {
       if (!s.help.empty())
         help_h = std::max(help_h, TextSize(s.help.c_str(), width - font * 0.6f).y + g_text_size * 0.3f);
   };
-  taller(settings_);
-  taller(controls_[0]);
+  for (const auto& tab : tabs_)
+    taller(tab);
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   return font * 0.55f + help_h + line * (one_line ? 1.0f : 2.0f);
 }
@@ -1410,13 +1452,13 @@ void GameMenuDialog::DrawFooter(float height) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   dl->AddLine(ImVec2(p.x - 4.0f, p.y + font * 0.2f), ImVec2(p.x + width + 4.0f, p.y + font * 0.2f), U32(kAccentDim), 2.0f);
   bool warning = false;
-  const std::string* help = HelpOf(tab_, row_, settings_, controls_, &warning);
+  const std::string* help = HelpOf(tab_, row_, tabs_, &warning);
   if (help && !help->empty())
     dl->AddText(g_text_font, g_text_size, ImVec2(p.x + font * 0.3f, p.y + font * 0.45f),
                 U32(warning ? kWarn : kTextDim), help->c_str(), nullptr, width - font * 0.6f);
   // The * note and the buttons, at the bottom.
   const char* keys = tab_ == kAchievements ? kKeysScroll : kKeysList;
-  const bool note = tab_ == kSettings;
+  const bool note = (tab_ == kDisplay || tab_ == kSystem);
   const bool one_line = TextSize(kNote).x + TextSize(kKeysList).x + font * 1.5f <= width;
   const float keys_y = p.y + height - line + (line - g_text_size) * 0.5f;
   dl->AddText(g_text_font, g_text_size, ImVec2(p.x + width - TextSize(keys).x - font * 0.3f, keys_y), U32(kTextDim),

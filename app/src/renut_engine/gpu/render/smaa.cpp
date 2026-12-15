@@ -25,6 +25,7 @@
 // in its frames (its own edge detection, the full-screen weights and blending) and counts the pixels where they differ.
 #include "renut_engine/gpu/render/smaa.h"
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cstdio>
@@ -34,6 +35,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <plume_render_interface.h>
@@ -51,6 +53,7 @@
 #include "../thirdparty/smaa/AreaTex.h"
 #include "../thirdparty/smaa/SearchTex.h"
 
+#include "host_shaders/f3_post_filter_ps.spirv.h"
 #include "host_shaders/smaa_blend_ps.spirv.h"
 #include "host_shaders/smaa_edge_ps.spirv.h"
 #include "host_shaders/smaa_edge_quad_ps.spirv.h"
@@ -60,6 +63,7 @@
 #include "host_shaders/smaa_weights_high_ps.spirv.h"
 #include "host_shaders/smaa_weights_ps.spirv.h"
 #if defined(PLUME_DEKO3D)
+#include "host_shaders/f3_post_filter_ps.deko3d.h"
 #include "host_shaders/smaa_blend_ps.deko3d.h"
 #include "host_shaders/smaa_edge_ps.deko3d.h"
 #include "host_shaders/smaa_edge_quad_ps.deko3d.h"
@@ -70,6 +74,7 @@
 #include "host_shaders/smaa_weights_ps.deko3d.h"
 #endif
 #if defined(_WIN32)
+#include "host_shaders/f3_post_filter_ps.dxil.h"
 #include "host_shaders/smaa_blend_ps.dxil.h"
 #include "host_shaders/smaa_edge_ps.dxil.h"
 #include "host_shaders/smaa_edge_quad_ps.dxil.h"
@@ -79,6 +84,23 @@
 #include "host_shaders/smaa_weights_high_ps.dxil.h"
 #include "host_shaders/smaa_weights_ps.dxil.h"
 #endif
+
+// f3-nx: pre-HUD post-process filter (edge-preserving deblock, FXAA, FidelityFX CAS, clarity) on the 3D scene before HUD.
+REXCVAR_DEFINE_INT32(f3_post_filter, 1, "F3",
+                     "Pre-HUD 3D post-process filter (live): 0 = Off, 1 = Deblock, 2 = FXAA, 3 = Deblock + FXAA")
+    .range(0, 3);
+REXCVAR_DEFINE_INT32(f3_native_smoothing, 55, "F3",
+                     "Native 1:1 scan-out smoothing (720p handheld / 1080p docked) when upscaling is bypassed (0-100)")
+    .range(0, 100);
+REXCVAR_DEFINE_INT32(f3_post_filter_strength, 2, "F3",
+                     "Pre-HUD deblock strength (live): 1 (subtle) to 5 (strong)")
+    .range(1, 5);
+REXCVAR_DEFINE_INT32(f3_cas_sharpness, 2, "F3",
+                     "Pre-HUD AMD FidelityFX CAS sharpening (live): 0 = Off, 1 (20%) to 5 (100%)")
+    .range(0, 5);
+REXCVAR_DEFINE_INT32(f3_clarity, 0, "F3",
+                     "Pre-HUD clarity & green-tint neutralization (live): 0 = Off, 1 = Subtle, 2 = Vivid")
+    .range(0, 2);
 
 // sasrt-nx (2026-12-03, the GPU round off Ocean View): the edge pass with four samples a pixel (smaa_edge_quad_ps.hlsl).
 // ON from 2026-12-03 10:30: console run c1203_sf_smaaquad4 (Snaking Skies), 16 comparisons, 0 pixels differ from SMAA
@@ -128,27 +150,43 @@ struct PassTexture {
 
 using PipelineMap = std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>>;  // by the target's format
 
-struct Smaa {
-  bool failed = false;  // a shader or pipeline could not be made: SMAA stays off
-  uint64_t retry_frame = 0;  // sasrt-nx (2026-11-09 night; port 58): its textures could not be made: tried again then
-  std::unique_ptr<plume::RenderShader> vs, edge_ps, weights_ps[2], blend_ps;
-  // Port 519: edge_ps is the four-sample pass (or its diagnostic); edge_ps_plain the five-sample one, made only when a
-  // pipeline of edge_ps could not be (edge_ps stays alive for the pipelines made from it).
-  bool edge_quad = false;
-  std::unique_ptr<plume::RenderShader> edge_ps_plain;
-  std::unique_ptr<plume::RenderPipeline> weights_pipeline[2];
-  PipelineMap edge_pipelines, blend_pipelines;
-  PassTexture area, search;
-  bool lookup_uploaded = false;
+struct SmaaSet {
   // At the target's host size and format.
   uint32_t width = 0, height = 0;
   plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
   PassTexture src, edges, weights, mask;
   std::unique_ptr<plume::RenderFramebuffer> edge_framebuffer, weights_framebuffer;
+  bool MatchesSource(uint32_t w, uint32_t h, plume::RenderFormat f) const {
+    return width == w && height == h && format == f && src.texture;
+  }
+  void Release() {
+    edge_framebuffer.reset();
+    weights_framebuffer.reset();
+    src.Release();
+    edges.Release();
+    weights.Release();
+    mask.Release();
+    width = height = 0;
+  }
+};
+
+struct Smaa : SmaaSet {
+  SmaaSet spare;  // fnv-nx v1.2: one previous DRS size kept for instant reuse on resolution transitions.
+  bool failed = false;  // a shader or pipeline could not be made: SMAA stays off
+  uint64_t retry_frame = 0;  // sasrt-nx (2026-11-09 night; port 58): its textures could not be made: tried again then
+  std::unique_ptr<plume::RenderShader> vs, edge_ps, weights_ps[2], blend_ps, post_filter_ps;
+  // Port 519: edge_ps is the four-sample pass (or its diagnostic); edge_ps_plain the five-sample one, made only when a
+  // pipeline of edge_ps could not be (edge_ps stays alive for the pipelines made from it).
+  bool edge_quad = false;
+  std::unique_ptr<plume::RenderShader> edge_ps_plain;
+  std::unique_ptr<plume::RenderPipeline> weights_pipeline[2];
+  PipelineMap edge_pipelines, blend_pipelines, post_filter_pipelines;
+  PassTexture area, search;
+  bool lookup_uploaded = false;
   // The blend pass's framebuffer: the target with the mask, for the surface and generation it was made for.
   const HostSurface *target_surface = nullptr;
   uint64_t target_generation = 0;
-  std::unique_ptr<plume::RenderFramebuffer> target_framebuffer;
+  std::unique_ptr<plume::RenderFramebuffer> target_framebuffer, post_target_framebuffer;
   uint64_t last_frame = UINT64_MAX;
   // banjo_renut_diag_smaa_compare_s: the full-screen passes (no mask) into check textures, made on first use.
   std::unique_ptr<plume::RenderShader> check_edge_ps;
@@ -217,7 +255,7 @@ std::unique_ptr<plume::RenderPipeline> MakePipeline(VideoState &s, plume::Render
 
 bool MakeShaders(VideoState &s) {
   Smaa &m = g_smaa;
-  m.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
+
   // sasrt-nx (2026-12-03, sasrt_gpu_smaa_quad_edges): the four-sample edge pass, the same outputs (or its diagnostic).
   // Port 519: when it cannot be made, the five-sample pass as before (logged), not SMAA off.
   const bool verify = REXCVAR_GET(sasrt_gpu_smaa_quad_verify), quad = REXCVAR_GET(sasrt_gpu_smaa_quad_edges);
@@ -326,7 +364,7 @@ bool UploadLookups(VideoState &s) {
                                                                              staging.ref.offset),
                            0, 0, 0, nullptr);
     b.Add(l.t, plume::RenderTextureLayout::SHADER_READ);
-    b.Record(cmd);
+    b.Record(cmd, plume::RenderBarrierStage::COPY);
   }
   return true;
 }
@@ -337,11 +375,82 @@ bool Fail(const char *what) {
   return false;
 }
 
-bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t height) {
+// The single-pass post filter needs only a source copy and the target. Keep it
+// independent of SMAA lookups, depth mask, intermediate targets and retry timer.
+bool PrepareSource(VideoState &s, HostSurface *surface, uint32_t width, uint32_t height) {
+  Smaa &m = g_smaa;
+  if (!m.vs)
+    m.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
+  if (!m.vs)
+    return false;
+  using namespace banjo::renut_gpu;
+  if (m.spare.src.texture && (MemoryLow() || MemoryCritical()))
+    m.spare.Release();
+  if (!m.MatchesSource(width, height, surface->format)) {
+    m.target_framebuffer.reset();
+    m.post_target_framebuffer.reset();
+    m.check_framebuffer.reset();
+    m.check_weights_framebuffer.reset();
+    m.check_edges_framebuffer.reset();
+    m.check.Release();
+    m.check_weights.Release();
+    m.check_edges.Release();
+    auto &active = static_cast<SmaaSet &>(m);
+    if (m.spare.MatchesSource(width, height, surface->format)) {
+      std::swap(active, m.spare);
+    } else {
+      m.spare.Release();
+      const auto room = g_heap_free_mb.load(std::memory_order_relaxed);
+      if (IsDeko3D() && m.src.texture && width <= 1280 && height <= 736 && m.width <= 1280 && m.height <= 736 &&
+          room != UINT32_MAX && room > MemoryLowMarkMb() + 16 && !MemoryLow() && !MemoryCritical())
+        std::swap(active, m.spare);
+      else
+        active.Release();
+    }
+  }
+  if (!m.MatchesSource(width, height, surface->format)) {
+    bool ready = MakeTexture(s, m.src, width, height, surface->format, "renut post source");
+    if (!ready && m.spare.src.texture) {
+      m.spare.Release();
+      ready = MakeTexture(s, m.src, width, height, surface->format, "renut post source");
+    }
+    if (!ready) {
+      m.src.Release();
+      m.width = m.height = 0;
+      return false;
+    }
+    m.width = width;
+    m.height = height;
+    m.format = surface->format;
+  }
+  if (m.target_surface != surface || m.target_generation != surface->generation) {
+    m.target_framebuffer.reset();
+    m.post_target_framebuffer.reset();
+    m.target_surface = surface;
+    m.target_generation = surface->generation;
+  }
+  return true;
+}
+
+bool PreparePost(VideoState &s, HostSurface *surface) {
+  Smaa &m = g_smaa;
+  if (!m.post_filter_ps)
+    m.post_filter_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(f3_post_filter_ps), "f3_post_filter_ps");
+  if (!m.post_filter_ps)
+    return false;
+  auto &pipeline = m.post_filter_pipelines[uint32_t(surface->format)];
+  if (!pipeline)
+    pipeline = MakePipeline(s, m.post_filter_ps.get(), &surface->format, 1, false, DepthUse::None, "f3 post filter");
+  if (!m.post_target_framebuffer)
+    m.post_target_framebuffer = MakeFramebuffer(s, {surface->texture.get()}, nullptr);
+  return pipeline && m.post_target_framebuffer;
+}
+
+bool PrepareSmaa(VideoState &s, HostSurface *surface, uint32_t width, uint32_t height) {
   Smaa &m = g_smaa;
   if (TextureFrameLocked() < m.retry_frame)
     return false;  // sasrt-nx (2026-11-09 night; port 58): see below
-  if (!m.vs && !MakeShaders(s))
+  if (!m.edge_ps && !MakeShaders(s))
     return Fail("its shaders or pipelines");
   if (!m.area.texture &&
       (!MakeLookup(s, m.area, AREATEX_WIDTH, AREATEX_HEIGHT, plume::RenderFormat::R8G8_UNORM, "renut SMAA area") ||
@@ -352,31 +461,33 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
       return false;  // the upload ring is full this frame: the next one
     m.lookup_uploaded = true;
   }
-  if (m.width != width || m.height != height || m.format != surface->format || !m.src.texture) {
-    m.width = width;
-    m.height = height;
-    m.format = surface->format;
+  if (!m.edge_framebuffer || !m.weights_framebuffer) {
     m.check.Release();  // the comparison's: made again at the new size when wanted
     m.check_weights.Release();
     m.check_edges.Release();
     m.check_framebuffer.reset();
     m.check_weights_framebuffer.reset();
     m.check_edges_framebuffer.reset();
-    if (!MakeTexture(s, m.src, width, height, surface->format, "renut SMAA source") ||
-        !MakeTexture(s, m.edges, width, height, kEdgesFormat, "renut SMAA edges") ||
-        !MakeTexture(s, m.weights, width, height, kWeightsFormat, "renut SMAA weights") ||
-        !MakeTexture(s, m.mask, width, height, kMaskFormat, "renut SMAA mask")) {
+    const auto allocate_smaa = [&]() {
+      return MakeTexture(s, m.edges, width, height, kEdgesFormat, "renut SMAA edges") &&
+             MakeTexture(s, m.weights, width, height, kWeightsFormat, "renut SMAA weights") &&
+             MakeTexture(s, m.mask, width, height, kMaskFormat, "renut SMAA mask");
+    };
+    bool ready = allocate_smaa();
+    if (!ready && m.spare.src.texture) {
+      m.spare.Release();
+      ready = allocate_smaa();
+    }
+    if (!ready) {
       // sasrt-nx (2026-11-09 night; port 58; SASRT's run mem12: a memory emergency, 27 textures not made in a second):
       // out of memory for a moment, most likely: frames without SMAA for 60 frames, then tried again, not off for the
       // rest of the session
-      m.src.Release();
       m.edges.Release();
       m.weights.Release();
       m.mask.Release();
       m.edge_framebuffer.reset();
       m.weights_framebuffer.reset();
       m.target_framebuffer.reset();
-      m.width = m.height = 0;
       m.retry_frame = TextureFrameLocked() + 60;
       static uint32_t retry_logged = 0;
       if (retry_logged++ < 16)
@@ -411,14 +522,9 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
     if (!m.edge_pipelines[key] || !m.blend_pipelines[key])
       return Fail("its pipelines for the target's format");
   }
-  if (m.target_surface != surface || m.target_generation != surface->generation || !m.target_framebuffer) {
+  if (!m.target_framebuffer)
     m.target_framebuffer = MakeFramebuffer(s, {surface->texture.get()}, m.mask.texture.get());
-    m.target_surface = surface;
-    m.target_generation = surface->generation;
-    if (!m.target_framebuffer)
-      return false;
-  }
-  return true;
+  return bool(m.target_framebuffer);
 }
 
 void Draw(plume::RenderCommandList *cmd, plume::RenderFramebuffer *framebuffer, plume::RenderPipeline *pipeline,
@@ -575,7 +681,10 @@ void WriteCompare(uint64_t frame) {
 }  // namespace
 
 bool SmaaAfterPs(uint64_t ps_hash) {
-  return banjo::renut_gpu::SmaaOn() && !g_smaa.failed && (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
+  const bool want_post = (REXCVAR_GET(f3_post_filter) > 0) || (REXCVAR_GET(f3_cas_sharpness) > 0) ||
+                         (REXCVAR_GET(f3_clarity) > 0);
+  const bool want = (banjo::renut_gpu::SmaaOn() && !g_smaa.failed) || want_post;
+  return want && (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
 }
 
 namespace {
@@ -618,6 +727,7 @@ bool SmaaRunLocked(HostSurface *surface) {
   // EDRAM, which Renut makes RGBA16F; pixel shader 91C0712EC807B3DF, the tone-mapped image before the HUD); the passes
   // already make their source copy and pipelines in the target's own format (edges and weights stay R8G8 / RGBA8).
   if (!surface || surface->depth || !surface->texture || surface->samples != plume::RenderSampleCount::COUNT_1 ||
+      (surface->width == 512 && surface->height == 512) ||
       (surface->format != plume::RenderFormat::R8G8B8A8_UNORM &&
        surface->format != plume::RenderFormat::B8G8R8A8_UNORM &&
        surface->format != plume::RenderFormat::R16G16B16A16_FLOAT))
@@ -629,19 +739,49 @@ bool SmaaRunLocked(HostSurface *surface) {
   WriteCompare(frame);  // banjo_renut_diag_smaa_compare_s: a set recorded three frames ago
   const uint32_t width = uint32_t(surface->scale.Coord(int32_t(surface->width)));
   const uint32_t height = uint32_t(surface->scale.Coord(int32_t(surface->height)));
-  if (!width || !height || !s.command_list || !Prepare(s, surface, width, height))
+  if (!width || !height || !s.command_list)
     return false;
-  const uint32_t surface_slot = SurfaceSampleSlotLocked(surface);
-  if (surface_slot == kInvalidDescriptor)
+  const bool want_smaa = banjo::renut_gpu::SmaaOn() && !m.failed;
+  const uint32_t post_mode = uint32_t(std::clamp(int(REXCVAR_GET(f3_post_filter)), 0, 3));
+  const uint32_t cas_level = uint32_t(std::clamp(int(REXCVAR_GET(f3_cas_sharpness)), 0, 5));
+  const uint32_t clarity_level = uint32_t(std::clamp(int(REXCVAR_GET(f3_clarity)), 0, 2));
+  const uint32_t fallback_h =
+      uint32_t(banjo::renut_gpu::ConsoleModeDocked() ? banjo::renut_gpu::DisplayHeightDocked() : 720);
+  const uint32_t out_w = (s.swap_chain && s.swap_chain->getWidth()) ? s.swap_chain->getWidth() : (fallback_h * 16u) / 9u;
+  const uint32_t out_h = (s.swap_chain && s.swap_chain->getHeight()) ? s.swap_chain->getHeight() : fallback_h;
+  // Detect any 1:1 native scan-out (720p handheld, 1080p docked, etc.) where present.cpp bypasses FSR 1 / bilinear.
+  const bool native_scanout = out_w > 0 && out_h > 0 && width >= out_w && height >= out_h;
+  const bool any_wanted = want_smaa || post_mode > 0 || cas_level > 0 || clarity_level > 0;
+  if (!any_wanted)
     return false;
+  if (!PrepareSource(s, surface, width, height)) {
+    static uint32_t failures = 0;
+    if (failures++ < 8)
+      RGPU_WARN("[f3 post] source unavailable at {}x{}, retrying next frame", width, height);
+    return false;
+  }
+  const bool ready = want_smaa && PrepareSmaa(s, surface, width, height);
+  const uint32_t surface_slot = ready ? SurfaceSampleSlotLocked(surface) : kInvalidDescriptor;
+  const bool do_smaa = ready && surface_slot != kInvalidDescriptor;
+  const uint32_t key = uint32_t(surface->format);
+  const bool want_post = post_mode > 0 || cas_level > 0 || clarity_level > 0;
+  const bool do_post = want_post && PreparePost(s, surface);
+  if (want_post && !do_post) {
+    static uint32_t failures = 0;
+    if (failures++ < 8)
+      RGPU_WARN("[f3 post] pipeline or framebuffer unavailable at {}x{}, retrying next frame", width, height);
+  }
+  if (!do_smaa && !do_post)
+    return false;
+
   m.last_frame = frame;
   static const uint32_t kEdgesLabel = gpu_profile::Label("SMAA edges");
   static const uint32_t kWeightsLabel = gpu_profile::Label("SMAA weights");
   static const uint32_t kBlendLabel = gpu_profile::Label("SMAA blend");
+  static const uint32_t kPostLabel = gpu_profile::Label("F3 post filter");
   plume::RenderCommandList *cmd = s.command_list;
   const uint32_t quality = banjo::renut_gpu::SmaaQuality() >= 2 ? 1u : 0u;
-  const uint32_t key = uint32_t(surface->format);
-  const bool compare = CompareWanted(s, width, height, surface->format);
+  const bool compare = do_smaa && CompareWanted(s, width, height, surface->format);
 
   cmd->setGraphicsPipelineLayout(s.utility_layout.get());
   cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
@@ -655,79 +795,125 @@ bool SmaaRunLocked(HostSurface *surface) {
   base.translate[1] = float(height);
   base.sampler_index = kLinearClampSamplerSlot;
 
-  // 1. Edges, the copy and the mask, from the target the composite just wrote (every pixel: no clears).
-  gpu_profile::Mark(s, kEdgesLabel);
   Barriers b;
-  b.Add(surface, plume::RenderTextureLayout::SHADER_READ);
-  b.Add(m.edges, plume::RenderTextureLayout::COLOR_WRITE);
-  b.Add(m.src, plume::RenderTextureLayout::COLOR_WRITE);
-  b.Add(m.mask, plume::RenderTextureLayout::DEPTH_WRITE);
-  b.Record(cmd);
-  UtilityPush edge = base;
-  edge.texture_index = surface_slot;
-  edge.sampler_index = kPointClampSamplerSlot;  // the edge pass's point samples (smaa_edge_ps.hlsl)
-  edge.param0 = float(banjo::renut_gpu::SmaaThreshold());
-  Draw(cmd, m.edge_framebuffer.get(), m.edge_pipelines[key].get(), edge, width, height);
-
-  // 2. Blending weights on the edge pixels (the rest stay as cleared: 0).
-  gpu_profile::Mark(s, kWeightsLabel);
-  b.Add(m.edges, plume::RenderTextureLayout::SHADER_READ);
-  b.Add(m.weights, plume::RenderTextureLayout::COLOR_WRITE);
-  b.Record(cmd);
-  cmd->setFramebuffer(m.weights_framebuffer.get());
-  cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
-  UtilityPush weights = base;
-  weights.texture_index = m.edges.slot;
-  weights.param0 = std::bit_cast<float>(m.area.slot);
-  weights.param1 = std::bit_cast<float>(m.search.slot);
-  Draw(cmd, m.weights_framebuffer.get(), m.weights_pipeline[quality].get(), weights, width, height, kWeightsDepth);
-
-  // 3. Neighbourhood blending of src into the game's target, on the pixels it can change.
-  gpu_profile::Mark(s, kBlendLabel);
-  b.Add(m.weights, plume::RenderTextureLayout::SHADER_READ);
-  b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
-  b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
-  b.Record(cmd);
-  UtilityPush blend = base;
-  blend.texture_index = m.src.slot;
-  blend.param0 = std::bit_cast<float>(m.weights.slot);
-  Draw(cmd, m.target_framebuffer.get(), m.blend_pipelines[key].get(), blend, width, height, kBlendDepth);
-
-  // banjo_renut_diag_smaa_compare_s: SMAA itself (its own edge detection, the full-screen weights and blending of src,
-  // the image as the composite left it) into check; then src (before), the target (after) and check read back.
-  if (compare) {
-    b.Add(m.check_edges, plume::RenderTextureLayout::COLOR_WRITE);
+  if (do_smaa) {
+    // 1. Edges, the copy and the mask, from the target the composite just wrote (every pixel: no clears).
+    gpu_profile::Mark(s, kEdgesLabel);
+    b.Add(surface, plume::RenderTextureLayout::SHADER_READ);
+    b.Add(m.edges, plume::RenderTextureLayout::COLOR_WRITE);
+    b.Add(m.src, plume::RenderTextureLayout::COLOR_WRITE);
+    b.Add(m.mask, plume::RenderTextureLayout::DEPTH_WRITE);
     b.Record(cmd);
-    cmd->setFramebuffer(m.check_edges_framebuffer.get());
+    UtilityPush edge = base;
+    edge.texture_index = surface_slot;
+    edge.sampler_index = kPointClampSamplerSlot;  // the edge pass's point samples (smaa_edge_ps.hlsl)
+    edge.param0 = float(banjo::renut_gpu::SmaaThreshold());
+    Draw(cmd, m.edge_framebuffer.get(), m.edge_pipelines[key].get(), edge, width, height);
+
+    // 2. Blending weights on the edge pixels (the rest stay as cleared: 0).
+    gpu_profile::Mark(s, kWeightsLabel);
+    b.Add(m.edges, plume::RenderTextureLayout::SHADER_READ);
+    b.Add(m.weights, plume::RenderTextureLayout::COLOR_WRITE);
+    b.Record(cmd);
+    cmd->setFramebuffer(m.weights_framebuffer.get());
     cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
-    UtilityPush check_edge = edge;
-    check_edge.texture_index = m.src.slot;  // the same pixels as the target before SMAA
-    Draw(cmd, m.check_edges_framebuffer.get(), m.check_edge_pipeline.get(), check_edge, width, height);
-    b.Add(m.check_edges, plume::RenderTextureLayout::SHADER_READ);
-    b.Add(m.check_weights, plume::RenderTextureLayout::COLOR_WRITE);
+    UtilityPush weights = base;
+    weights.texture_index = m.edges.slot;
+    weights.param0 = std::bit_cast<float>(m.area.slot);
+    weights.param1 = std::bit_cast<float>(m.search.slot);
+    Draw(cmd, m.weights_framebuffer.get(), m.weights_pipeline[quality].get(), weights, width, height, kWeightsDepth);
+
+    // 3. Neighbourhood blending of src into the game's target, on the pixels it can change.
+    gpu_profile::Mark(s, kBlendLabel);
+    b.Add(m.weights, plume::RenderTextureLayout::SHADER_READ);
+    b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
+    b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
     b.Record(cmd);
-    UtilityPush check_weights = weights;
-    check_weights.texture_index = m.check_edges.slot;
-    Draw(cmd, m.check_weights_framebuffer.get(), m.check_weights_pipeline[quality].get(), check_weights, width, height);
-    b.Add(m.check_weights, plume::RenderTextureLayout::SHADER_READ);
-    b.Add(m.check, plume::RenderTextureLayout::COLOR_WRITE);
-    b.Record(cmd);
-    UtilityPush check = blend;
-    check.param0 = std::bit_cast<float>(m.check_weights.slot);
-    Draw(cmd, m.check_framebuffer.get(), m.check_blend_pipelines[key].get(), check, width, height);
-    cmd->setFramebuffer(nullptr);
-    b.Add(m.src, plume::RenderTextureLayout::COPY_SOURCE);
-    b.Add(surface, plume::RenderTextureLayout::COPY_SOURCE);
-    b.Add(m.check, plume::RenderTextureLayout::COPY_SOURCE);
-    b.Record(cmd, plume::RenderBarrierStage::COPY);
-    CopyToReadback(cmd, m.src.texture.get(), 0);
-    CopyToReadback(cmd, surface->texture.get(), 1);
-    CopyToReadback(cmd, m.check.texture.get(), 2);
-    g_compare.frame = frame;
+    UtilityPush blend = base;
+    blend.texture_index = m.src.slot;
+    blend.param0 = std::bit_cast<float>(m.weights.slot);
+    Draw(cmd, m.target_framebuffer.get(), m.blend_pipelines[key].get(), blend, width, height, kBlendDepth);
+
+    // banjo_renut_diag_smaa_compare_s: SMAA itself (its own edge detection, the full-screen weights and blending of src,
+    // the image as the composite left it) into check; then src (before), the target (after) and check read back.
+    if (compare) {
+      b.Add(m.check_edges, plume::RenderTextureLayout::COLOR_WRITE);
+      b.Record(cmd);
+      cmd->setFramebuffer(m.check_edges_framebuffer.get());
+      cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+      UtilityPush check_edge = edge;
+      check_edge.texture_index = m.src.slot;  // the same pixels as the target before SMAA
+      Draw(cmd, m.check_edges_framebuffer.get(), m.check_edge_pipeline.get(), check_edge, width, height);
+      b.Add(m.check_edges, plume::RenderTextureLayout::SHADER_READ);
+      b.Add(m.check_weights, plume::RenderTextureLayout::COLOR_WRITE);
+      b.Record(cmd);
+      UtilityPush check_weights = weights;
+      check_weights.texture_index = m.check_edges.slot;
+      Draw(cmd, m.check_weights_framebuffer.get(), m.check_weights_pipeline[quality].get(), check_weights, width, height);
+      b.Add(m.check_weights, plume::RenderTextureLayout::SHADER_READ);
+      b.Add(m.check, plume::RenderTextureLayout::COLOR_WRITE);
+      b.Record(cmd);
+      UtilityPush check = blend;
+      check.param0 = std::bit_cast<float>(m.check_weights.slot);
+      Draw(cmd, m.check_framebuffer.get(), m.check_blend_pipelines[key].get(), check, width, height);
+      cmd->setFramebuffer(nullptr);
+      b.Add(m.src, plume::RenderTextureLayout::COPY_SOURCE);
+      b.Add(surface, plume::RenderTextureLayout::COPY_SOURCE);
+      b.Add(m.check, plume::RenderTextureLayout::COPY_SOURCE);
+      b.Record(cmd, plume::RenderBarrierStage::COPY);
+      CopyToReadback(cmd, m.src.texture.get(), 0);
+      CopyToReadback(cmd, surface->texture.get(), 1);
+      CopyToReadback(cmd, m.check.texture.get(), 2);
+      g_compare.frame = frame;
+    }
   }
 
+  // f3-nx: single-pass pre-HUD post-process filter (FXAA 3.11 / Deblock / FidelityFX CAS / Clarity) before HUD.
+  if (do_post) {
+    gpu_profile::Mark(s, kPostLabel);
+    cmd->setFramebuffer(nullptr);
+    b.Add(surface, plume::RenderTextureLayout::COPY_SOURCE);
+    b.Add(m.src, plume::RenderTextureLayout::COPY_DEST);
+    b.Record(cmd, plume::RenderBarrierStage::COPY);
+    const plume::RenderBox box(0, 0, int32_t(width), int32_t(height));
+    cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(m.src.texture.get(), 0, 0),
+                           plume::RenderTextureCopyLocation::Subresource(surface->texture.get(), 0, 0), 0, 0, 0, &box);
+    b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
+    b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
+    // CRITICAL (Deko3D): copyTextureRegion runs on the asynchronous Copy Engine, so transitioning out of
+    // COPY_SOURCE/COPY_DEST MUST pass RenderBarrierStage::COPY (emitting DkBarrier_Full + image cache invalidate);
+    // RenderBarrierStage::GRAPHICS emits DkBarrier_Fragments which does NOT wait for the Copy Engine, causing
+    // mid-frame horizontal tearing and tile corruption when f3_post_filter_ps races with dkCmdBufCopyImage.
+    b.Record(cmd, plume::RenderBarrierStage::COPY);
+    cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+    cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+    const uint32_t strength_idx = uint32_t(std::clamp(int(REXCVAR_GET(f3_post_filter_strength)), 1, 5));
+    // Pack as an exact normal IEEE-754 integer float (never subnormal!) so Tegra X1 FTZ never flushes it to 0.
+    // Digits: clarity * 1000 + cas * 100 + strength * 10 + mode (range 10..2553).
+    const uint32_t packed = post_mode + strength_idx * 10u + cas_level * 100u + clarity_level * 1000u;
+    UtilityPush post = base;
+    post.texture_index = m.src.slot;
+    post.sampler_index = kLinearClampSamplerSlot;
+    post.param0 = float(packed);
+    post.param1 = native_scanout ? 1.0f : 0.0f;
+    Draw(cmd, m.post_target_framebuffer.get(), m.post_filter_pipelines[key].get(), post, width, height);
+  }
+
+  // Report actual submitted passes rather than just texture allocations.
+  static uint32_t last_width = 0, last_height = 0, last_flags = UINT32_MAX;
+  const uint32_t flags = (do_post ? post_mode : 0u) | (do_smaa ? 4u : 0u) | (do_post ? 8u : 0u) |
+                         (native_scanout ? 16u : 0u);
+  if (last_width != width || last_height != height || last_flags != flags) {
+    RGPU_INFO("[f3 post] {}x{} deblock={} FXAA={} SMAA={} native1to1={}", width, height, flags & 1u,
+              (flags >> 1) & 1u, uint32_t(do_smaa), uint32_t(native_scanout));
+    last_width = width;
+    last_height = height;
+    last_flags = flags;
+  }
   ++surface->writes;  // banjo_renut_resolve_skip: the target changed
-  banjo::renut_gpu::CountSmaa();
+  if (do_smaa)
+    banjo::renut_gpu::CountSmaa();
   return true;
 }
 
