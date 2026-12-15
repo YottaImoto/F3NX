@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="docs/icon.png" alt="Fallout 3" width="256">
-
 # F3NX
 
 ### Xbox 360 static recompilation of Fallout 3 for Nintendo Switch
