@@ -171,8 +171,12 @@ techniques are described in [docs/](docs/) ([docs/renut-base-README.md](docs/ren
 
 - **Bethesda Game Studios and Bethesda Softworks** — creators of *Fallout 3* (2008). This is an unofficial, fan-made
   port with no affiliation.
-- **[CypherNoodle](https://github.com/CypherNoodle/FNV-NX)** — the Fallout: New Vegas Switch port (`FNV-NX`): fixes for
-  the same Gamebryo engine (faces and hair, textures, UI scale) and the path a Bethesda game on the Switch can take.
+- **[CypherNoodle](https://github.com/CypherNoodle/FNV-NX)** — author of the *Fallout: New Vegas* Switch port
+  ([FNV-NX](https://github.com/CypherNoodle/FNV-NX)). Huge thanks for the Gamebryo engine fixes (faces and hair,
+  textures, UI scale, Switch software keyboard presentation) and for the AMD FSR 1 (EASU) integration and v1.2
+  optimizations adapted into F3NX 1.0.4 (BSA range-cache sub-reads, STFS DLC read-ahead, GPU resolve/sampler/DRS
+  optimizations, batched XMA decoding, and Switch audio underrun recovery), as well as paving the way for Bethesda games
+  on Switch.
 - **[ChanseyIsTheBest](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base)** — `renut_nx_ultimate_base` and the
   sibling Xbox 360 Switch ports (`banjo-nx`, `katamari-nx`, `sa2-nx`, `sasrt-nx`, `blur-nx`, `kameo-nx`, `halo3-nx`,
   `vivapinata-nx`, `rr6-nx`, ...).
