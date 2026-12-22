@@ -107,8 +107,8 @@ You need a Switch with custom firmware (Atmosphère) and the homebrew menu.
 1. Download `F3NX-1.0.4.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
    `switch/f3nx/` with `f3nx.nro`, `f3nx.toml` (the settings, optional: the same ones are built into the NRO) and the
    shader caches `deko3d_shaders.bin`, `deko3d_shaders.bin.idx` and `pipeline_list.bin`.
-2. Copy the game files from your Xbox 360 copy (`default.xex` and the `Data` folder) to
-   `sdmc:/switch/f3nx/game_root/`.
+2. Copy the game files from your Xbox 360 copy (`default.xex`, `Fallout.ini`, and the `Data` folder — everything from
+   the root of the extracted disc) to `sdmc:/switch/f3nx/game_root/`.
 3. Optional, the DLC: copy the DLC packages from your Xbox 360 (the files in
    `Content/0000000000000000/425307D5/00000002/`, as they are) to `sdmc:/switch/f3nx/dlc/`.
 4. Start **Fallout 3** from the homebrew menu, preferably through a game (title override) for the full memory.
@@ -123,6 +123,7 @@ sdmc:/switch/f3nx/
 ├── dlc/            (optional: the DLC packages)
 └── game_root/
     ├── default.xex
+    ├── Fallout.ini   (required: from the root of the Xbox 360 disc)
     ├── default.xexp  (optional: title update 3; not needed since 1.0.2)
     └── Data/
 ```
