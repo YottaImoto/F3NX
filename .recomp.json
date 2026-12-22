@@ -1,0 +1,41 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "project": "F3NX",
+  "game": "Fallout 3",
+  "wikidata": "Q221164",
+  "system": "Xbox 360",
+  "type": "recomp",
+  "status": "released",
+  "targets": [
+    "Switch"
+  ],
+  "toolchain": [
+    "Rexglue",
+    "Renut"
+  ],
+  "approach": "Static recompilation of the Xbox 360 retail executable (Title Update 3) to AArch64 with ReXGlue and native deko3d rendering via Renut.",
+  "original": {
+    "region": "USA, Europe",
+    "revision": "Title Update 3 (v301, Media ID 66420EB4; disc v1.0 auto-patched at launch)",
+    "serial": "425307D5"
+  },
+  "maintainers": [
+    {
+      "name": "YottaImoto",
+      "link": "https://github.com/YottaImoto"
+    }
+  ],
+  "links": [
+    {
+      "label": "Releases",
+      "url": "https://github.com/YottaImoto/F3NX/releases"
+    }
+  ],
+  "tags": [
+    "deko3d",
+    "homebrew",
+    "fsr1",
+    "gyro"
+  ],
+  "notes": "Playable on Nintendo Switch (Atmosphere) at up to 30 fps with dynamic resolution, AMD FSR 1 upscaling, FXAA 3.11 + CAS post-processing, soft actor shadows, direct SixAxis gyroscope aiming, Bink video, XMA audio, saves with thumbnails, and all 5 DLCs loaded directly from Xbox 360 packages. Supports Title Update 3 (v301) and auto-patches disc v1.0 default.xex at launch."
+}
