@@ -17,7 +17,7 @@ if [ "$MODE" = "generate" ]; then
 elif [ "$MODE" = "use" ]; then
   BUILD_HOST="$HOME/f3nx/build-switch-pgo-use"
   OUT_NRO="/work/out/f3nx.nro"
-  EXTRA_FLAGS=(-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON -DBANJO_SWITCH_LTO_JOBS=4)
+  EXTRA_FLAGS=(-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON -DBANJO_SWITCH_LTO_JOBS=6)
 else
   echo "Usage: $0 [generate|use]" >&2
   exit 1
@@ -31,7 +31,7 @@ CMAKE_COMMON=(
   -DREXSDK_DIR=/work/sdk
   -DREXGLUE_SWITCH_NVK=OFF
   -DBANJO_DEKO3D_SPIRV_CROSS=/tools/spirv-cross-build/spirv-cross
-  -DBANJO_DEKO3D_UAM=/tools/uam
+  -DBANJO_DEKO3D_UAM=/tools/uam-f3-build/uam
   -DRENUT_TOML_CHECK=OFF
   -DSASRT_HOT_IN_PLACE=ON
   -DBANJO_SWITCH_SDK_OPT=ON
@@ -80,7 +80,7 @@ docker run --rm \
   devkitpro/devkita64:latest \
   bash -c "
     set -euo pipefail
-    cmake --build /build -j\$(nproc)
+    cmake --build /build -j${F3_JOBS:-7}
     cp -v /build/renut.nro $OUT_NRO
     ls -lh $OUT_NRO
   "

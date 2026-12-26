@@ -598,6 +598,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
       if (key.sasrt_words[35] & (4u << b))
         spec[spec_count++] = plume::RenderSpecConstant(1404 + b, 1);
     }
+    if (key.sasrt_words[35] & 256u)  // f3-nx: c3.x >= 1.0 -> eliminate fade discard -> hardware Early-Z + ZCull
+      spec[spec_count++] = plume::RenderSpecConstant(1410, 1);
   }
   // ssasr-nx (2026-12-01, ssasr_gpu_flt_max_neg): [35] bit 1 as 1403, for both stages (pass fltneg)
   if (key.sasrt_words[35] & 2u)

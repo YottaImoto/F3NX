@@ -9903,6 +9903,50 @@ inline u32 SasrtClipBit(const SharedConstants &sc) {
 //   [8] 940: bit r: float constant r < 31 is an export address register (memExportConstants) whose z word as the
 //       vertex shader's constant buffer holds it (its literal's if it defines one; byte-swapped and NaN-flushed as
 //       CopyAndSwapGroup uploads it) is [9], [10] or [11] (941-943), by its order among the set bits (three at most)
+// f3-nx: the 21 Fallout 3 Gamebryo lighting pixel shaders that have a dissolve-fade discard gated by
+// `if (1.0 > g_UboPixel.v[3u].x)`. When c3.x >= 1.0 (~99% of opaque geometry), draw.cpp sets sasrt_words[35] bit 8
+// (spec constant 1410 = 1) so uam eliminates the last discard and Maxwell hardware Early-Z + ZCull activates.
+inline bool F3HasFadeDiscard(uint64_t hash) {
+  switch (hash) {
+    case 0x01D8481ED0513CC3ull:
+    case 0x0C4DACA67B02034Aull:
+    case 0x202E70CCA70641C4ull:
+    case 0x29044BE3CEC4B37Dull:
+    case 0x3BA25A411980DA09ull:
+    case 0x3FAA6ABE9E9D01F4ull:
+    case 0x47DB445AD4A6C0B6ull:
+    case 0x4EBCBDCC82CCEECEull:
+    case 0x581D87F03C5E88D1ull:
+    case 0x6190E7D86B936E48ull:
+    case 0x72F4B750E5A0DA3Aull:
+    case 0x80F1EF76D5AC5338ull:
+    case 0x844BAE2F60C5E50Dull:
+    case 0xA445FD7CDD438E57ull:
+    case 0xB5D0FDF41FC363E6ull:
+    case 0xC8C5613993DA72A3ull:
+    case 0xD7A2553AFE847246ull:
+    case 0xDC716ACC54910D80ull:
+    case 0xDDCBB14BF17C1CDDull:
+    case 0xEFC655BAFD2A6A1Full:
+    case 0xF22241CD65ECC011ull:
+      return true;
+    default:
+      return false;
+  }
+}
+
+inline bool F3NoFadeDiscard(const FloatConstants &ps_constants) {
+  const u8 *p = ps_constants.Register(3);
+  if (!p)
+    return false;
+  u32 w;
+  std::memcpy(&w, p, 4);
+  w = __builtin_bswap32(w);
+  float c3x;
+  std::memcpy(&c3x, &w, 4);
+  return c3x >= 1.0f;
+}
+
 struct SasrtSpecWords {
   // sasrt-nx (2026-11-09, the fifth round): [12]-[19] constants 950-973; ssasr-nx (2026-11-30): [20]-[27] 1308-1347,
   // [28]-[33] 1350-1355, [34] bit 0 1360 (ssasr_gpu_size_roundtrip off) and bit 2 1378 (the pixel origin 0), [35] 1377
@@ -14032,7 +14076,7 @@ static_assert(offsetof(FastPipeline, hot) == 64, "FastPipeline: line 0 the check
 // from one frame to the next, and they are more than 512.
 // banjo-nx (2026-10-28, per-draw night): 4,096 (1,024 kept evicting a city frame's ~3,200 pipelines: 7.5 % of the fast
 // draws made their key again in d4; 1.3 MB, kept at that for the heap's sake).
-constexpr u32 kFastPipelines = 4096;
+constexpr u32 kFastPipelines = 16384;
 FastPipeline g_fast_pipelines[kFastPipelines];
 inline u32 FastPipelineIndex(uint64_t rs_epoch, const ShaderCacheEntry *vs, const ShaderCacheEntry *ps,
                              uint64_t layout_hash, u32 misc) {
@@ -15202,6 +15246,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     }
   }
   const FloatConstants vs_constants = DrawFloatConstants(device_state, replay, false);
+  bool f3_no_fade_discard = false;
 #if defined(PLUME_DEKO3D)
   g_diag_draw_no_ps = !ps;  // banjo-nx (2026-10-28, diagnostic)
   PushFloatConstants(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs->entry, g_pushed_buffers.address,
@@ -15211,6 +15256,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // (PushFloatConstants' tracked case), as if this draw were not there.
   if (ps || ab == 31) {
     const FloatConstants ps_constants = DrawFloatConstants(device_state, replay, true);
+    if (ps && F3HasFadeDiscard(ps->hash))
+      f3_no_fade_discard = F3NoFadeDiscard(ps_constants);
     PushFloatConstants(cmd, ps_constants, ps_used, g_bound.pushed_ps, ps ? ps->entry : nullptr,
                        g_pushed_buffers.address + kPushedFloatStride, ps ? DrawSummaryOf(*ps) : SummaryOf(kNoRegisters));
   }
@@ -15372,7 +15419,9 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // mesh: a new address at 69 % of the shadow draws) keeps the key and the pipeline; compared with the key's own.
   const u32 plain_fetches = sk.plain;  // sasrt-nx (2026-11-08); vivapinata-nx: vs (kept or made above)
   const u32 clip_bit = sk.clip;  // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec)
-  const SasrtSpecWords &spec_words = sk.words;  // sasrt-nx (third round)
+  SasrtSpecWords spec_words = sk.words;  // sasrt-nx (third round)
+  if (f3_no_fade_discard)
+    spec_words.w[35] |= 256u;  // f3-nx: spec constant 1410 (c3.x >= 1.0 -> Early-Z + ZCull)
   const bool key_inputs = f.key_rs_epoch != f.rs_epoch || !f.pipeline || !f.kp || depth_only != f.depth_only ||
                           !SameBytes<sizeof(spec_words.w)>(f.kp->sasrt_words, spec_words.w) ||  // sasrt-nx; inline
                           misc != f.key_misc || f.prebuild_epoch != prebuild_epoch ||
@@ -19449,6 +19498,8 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     if (!pushed)
       words.w[35] &= ~80u;  // ssasr-nx (2026-12-01): the preshader's registers are pushed only (PushPreshaderLocked)
 #endif
+    if (ps && F3HasFadeDiscard(ps->hash) && F3NoFadeDiscard(ps_constants))
+      words.w[35] |= 256u;  // f3-nx: spec constant 1410 (c3.x >= 1.0 -> Early-Z + ZCull)
     std::memcpy(key.sasrt_words, words.w, sizeof(words.w));
   }
   if (reuse_on) {

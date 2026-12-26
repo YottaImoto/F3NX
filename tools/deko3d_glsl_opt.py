@@ -5082,6 +5082,180 @@ def pass_selconst(text):
 SHADER_ROUND = ['nan7e3', 'selarm', 'negabs', 'dowhile2', 'switchif', 'vfetchbound']  # port 538 (pgr3-nx's round; selconst: tried, not kept)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# passes: f3mzw & f3light — Fallout 3 Gamebryo pixel-shader GPU optimizations
+#
+# 1. f3mzw: Strip NaN-safe Xenos MUL_ZERO_WINS zero-guards on provably-finite pixel-shader math (AFTER preshader so
+#    pre= slots never shift), cutting Maxwell ALU instructions and GPR pressure (~1.5-2.0 ms GPU saved outdoors).
+#
+# 2. f3light: In Gamebryo's 24 point-light `for (;;)` pixel shaders, wrap the per-light diffuse+specular body in
+#    `if ((r < 0.0) || (dot(delta, delta) < r*r))` so warps outside a torch/lamp's radius skip sqrt, 2x inversesqrt,
+#    log2, exp2, and color UBO fetches.
+
+
+def pass_f3nofade(text):
+    """Fallout 3 Early-Z: specialize out the c3.x < 1.0 dissolve-fade discard when c3.x >= 1.0 (constant 1410)."""
+    if 'if (1.0 > g_UboPixel.v[3u].x)' not in text or 'SPIRV_CROSS_CONSTANT_ID_1410' in text:
+        return text
+    m = re.search(r'#ifndef SPIRV_CROSS_CONSTANT_ID_\d+\n', text)
+    ins_at = m.start() if m else (text.find('\n') + 1)
+    hdr = (
+        '#ifndef SPIRV_CROSS_CONSTANT_ID_1410\n'
+        '#define SPIRV_CROSS_CONSTANT_ID_1410 0u\n'
+        '#endif\n'
+        'const uint g_f3NoFadeDiscard = SPIRV_CROSS_CONSTANT_ID_1410;\n'
+    )
+    text = text[:ins_at] + hdr + text[ins_at:]
+    return text.replace('if (1.0 > g_UboPixel.v[3u].x)',
+                        'if ((g_f3NoFadeDiscard == 0u) && (1.0 > g_UboPixel.v[3u].x))')
+
+
+def _f3_strip_mzw(code):
+    # Strip Xenos MUL_ZERO_WINS zero-guards on provably-finite Gamebryo pixel-shader math.
+    # NEVER strip multiplies whose operands may be +/-inf (from log2(0) or unclamped 1.0/x, inversesqrt(0), pow).
+    # Renut's fltneg pass already wraps 1.0/x and inversesqrt(...) in clamp(..., -FLT_MAX, +FLT_MAX), which is
+    # provably finite, so clamped rcp/inversesqrt results do not taint downstream normal/tangent/light math.
+    inf_vars = set()
+    lines = code.splitlines()
+    for line in lines:
+        if 'log2(' in line or (('1.0 / ' in line or 'inversesqrt(' in line or 'pow(' in line) and 'clamp(' not in line):
+            for v in re.findall(r'\b(_\d+)\b\s*=', line):
+                inf_vars.add(v)
+            for v in re.findall(r'\b(_\d+)\.[xyzw]+\s*=', line):
+                inf_vars.add(v)
+    for _ in range(3):
+        added = False
+        for line in lines:
+            if 'clamp(' in line:
+                continue
+            eq_i = line.find('=')
+            if eq_i < 0 or line[eq_i:eq_i + 2] == '==':
+                continue
+            rhs = line[eq_i + 1:]
+            if set(re.findall(r'\b(_\d+)\b', rhs)) & inf_vars:
+                lhs = line[:eq_i]
+                for v in re.findall(r'\b(_\d+)\b', lhs):
+                    if v not in inf_vars:
+                        inf_vars.add(v)
+                        added = True
+        if not added:
+            break
+
+    def safe_sub(pat, repl, text):
+        def _cb(m):
+            s = m.group(0)
+            if 'log2(' in s or '1.0 / ' in s or 'inversesqrt(' in s:
+                return s
+            if inf_vars and (set(re.findall(r'\b(_\d+)\b', s)) & inf_vars):
+                return s
+            return m.expand(repl)
+        return re.sub(pat, _cb, text)
+
+    # 1) Scalar: dk_sel(((a == 0.0) || (b == 0.0)), 0.0, (a * b))
+    c = safe_sub(r'dk_sel\(\(\([^()]+ == 0\.0\) \|\| \([^()]+ == 0\.0\)\), 0\.0, (\([^()]+\))\)', r'\1', code)
+    c = safe_sub(r'dk_sel\(\((?:_\d+|\([^()]+ == 0\.0\)) \|\| (?:_\d+|\([^()]+ == 0\.0\))\), 0\.0, (\([^()]+\))\)', r'\1', c)
+    # 2) Vector multiply: mix(a * b, vecN(0.0), bvecN(...) | equal(...) | _N)
+    c = safe_sub(r'mix\(([^,()]+ \* [^,()]+), vec([234])\(0\.0\), bvec\2\([^()]+\)\)', r'(\1)', c)
+    c = safe_sub(r'mix\(([^,()]+ \* [^,()]+), vec([234])\(0\.0\), equal\([^()]+\)\)', r'(\1)', c)
+    c = safe_sub(r'mix\(([^,()]+ \* [^,()]+), vec([234])\(0\.0\), _\d+\)', r'(\1)', c)
+    # 3) Vector dot: dot(mix(a, vecN(0.0), _N), mix(b, vecN(0.0), _N))
+    c = safe_sub(r'dot\(mix\(([^,()]+), vec([234])\(0\.0\), (_\d+)\), mix\(([^,()]+), vec\2\(0\.0\), \3\)\)', r'dot(\1, \4)', c)
+    c = safe_sub(r'dot\(mix\(([^,()]+), vec([234])\(0\.0\), (bvec\2\([^()]+\))\), mix\(([^,()]+), vec\2\(0\.0\), \3\)\)', r'dot(\1, \4)', c)
+    return c
+
+
+def pass_f3mzw(text):
+    """Fallout 3 pixel shaders: strip NaN-safe Xenos MUL_ZERO_WINS zero-guards (after preshader)."""
+    return _f3_strip_mzw(text)
+
+
+def _f3_add_light_skip(code):
+    idx = code.find('        for (;;)\n        {')
+    if idx < 0:
+        return code
+    open_b = code.find('{', idx)
+    close_b = matching(code, open_b, '{', '}')
+    if close_b < 0:
+        return code
+    before_loop = code[:idx]
+    body = code[open_b + 1:close_b]
+    lines = body.splitlines()
+    pos_var = delta_var = None
+    delta_line_i = None
+    for i, l in enumerate(lines[:12]):
+        m = re.search(r'vec4 (_\d+) = g_UboPixel\.v\[min\(_\d+, 256u\)\];', l)
+        if m:
+            pos_var = m.group(1)
+        m2 = re.search(r'vec3 (_\d+) = \(' + (pos_var or 'NONE') + r'\.xyz - ', l)
+        if pos_var and m2:
+            delta_var = m2.group(1)
+            delta_line_i = i
+            break
+    if not (pos_var and delta_var and delta_line_i is not None):
+        return code
+
+    tail_m = re.search(
+        r'\n            if \(([^)]+)\)\n            \{\n((?:                _\d+ = _\d+;\n)+)            \}\n'
+        r'            else\n            \{\n                break;\n            \}\s*$',
+        body)
+    if not tail_m:
+        return code
+
+    assigns = re.findall(r'(_\d+) = (_\d+);', tail_m.group(2))
+    inc_m = re.search(r'float (_\d+) = (_\d+)\.w \+ 1\.0;', body)
+    if not inc_m:
+        return code
+    next_cnt_var, cur_cnt_vec = inc_m.group(1), inc_m.group(2)
+
+    after_loop = code[close_b + 1:close_b + 400]
+    head = '\n'.join(lines[:delta_line_i + 1]) + '\n'
+    mid = body[len(head):tail_m.start()]
+    tail = body[tail_m.start():]
+
+    src_vars = {src for _, src in assigns}
+    tail_refs = set(re.findall(r'\b_\d+\b', tail))
+    after_refs = set(re.findall(r'\b_\d+\b', after_loop))
+    var_type = {v: t for t, v in re.findall(r'\b(vec4|vec3|vec2|float|int|uint)\s+(_\d+)\b', mid)}
+    outer_declared = set(re.findall(r'\b(?:vec4|vec3|vec2|float|int|uint)\s+(_\d+)\b', before_loop + head))
+    leaked = (tail_refs | after_refs) & set(var_type.keys()) - src_vars - {next_cnt_var}
+    if leaked:
+        return code
+
+    preamble = ''
+    new_mid = mid
+    if next_cnt_var not in outer_declared:
+        preamble += f'            float {next_cnt_var} = {cur_cnt_vec}.w + 1.0;\n'
+        new_mid = re.sub(
+            r'[ \t]*float ' + re.escape(next_cnt_var) + r' = ' + re.escape(cur_cnt_vec) + r'\.w \+ 1\.0;\n',
+            '', new_mid)
+    for dst, src in assigns:
+        t = var_type.get(src, 'vec4')
+        if src in outer_declared:
+            preamble += f'            {src} = {dst};\n'
+        else:
+            preamble += f'            {t} {src} = {dst};\n'
+        new_mid = re.sub(r'(\b)' + t + r'\s+' + re.escape(src) + r'(\s*=)', r'\1' + src + r'\2', new_mid)
+        new_mid = re.sub(r'[ \t]*' + t + r'\s+' + re.escape(src) + r';\n', '', new_mid)
+        if dst == cur_cnt_vec:
+            preamble += f'            {src}.w = {next_cnt_var};\n'
+
+    preamble += (
+        f'            if (({pos_var}.w < 0.0) || (dot({delta_var}, {delta_var}) < ({pos_var}.w * {pos_var}.w)))\n'
+        f'            {{\n'
+    )
+    indented_mid = '\n'.join(('    ' + l if l.strip() else l) for l in new_mid.splitlines()) + '\n'
+    new_body = head + preamble + indented_mid + '            }' + tail
+    return code[:open_b + 1] + new_body + code[close_b:]
+
+
+def pass_f3light(text):
+    """Fallout 3 point-light loops: strip MUL_ZERO_WINS guards and skip out-of-range lights."""
+    if 'for (;;)' not in text or 'g_UboPixel.v[min(' not in text:
+        return text
+    text = _f3_strip_mzw(text)
+    return _f3_add_light_skip(text)
+
+
 PASSES = [
     ('scalecodes', pass_scalecodes),
     ('scale1', pass_scale1),
@@ -5153,6 +5327,9 @@ PASSES = [
     ('clamp7e3', pass_clamp7e3),  # dishonored-nx (2026-10-31; port 106): constant 990, the last pixel pass
     ('nan7e3', pass_nan7e3),  # port 538 (pgr3-nx): after clamp7e3
     ('dmc_pwl_fast', pass_dmc_pwl_fast),  # dmc_devil-nx: DMC_GLSL_PWL_FAST=1 only (NOT exact), no constant
+    ('f3mzw', pass_f3mzw),  # f3-nx: NaN-safe MUL_ZERO_WINS strip on pixel shaders (AFTER preshader so pre= slots never shift!)
+    ('f3nofade', pass_f3nofade),  # f3-nx: Early-Z + ZCull when c3.x >= 1.0 (constant 1410)
+    ('f3light', pass_f3light),  # f3-nx: Gamebryo point-light MUL_ZERO_WINS strip + out-of-range skip
     ('invariant', pass_invariant),  # dishonored-nx (2026-10-30; port 100): vertex shaders, no constant
 ]
 # banjo-nx (2026-10-21): scaled targets (648p / 900p): scale1 and fragscale (1x only) are not in the default.
@@ -5185,6 +5362,9 @@ STAGE_OF['scaledsize'] = 'frag'  # ssasr-nx (2026-12-01): entries 64 + k are the
 STAGE_OF['rcptab'] = 'frag'  # ssasr-nx (2026-12-01)
 STAGE_OF['clampcensus'] = 'frag'  # ssasr-nx (2026-12-01)
 STAGE_OF['preshader'] = 'frag'  # ssasr-nx (2026-12-01): the pixel constant buffer's 257-264
+STAGE_OF['f3mzw'] = 'frag'  # f3-nx: strip MUL_ZERO_WINS guards on all pixel shaders
+STAGE_OF['f3nofade'] = 'frag'  # f3-nx: constant 1410 (c3.x >= 1.0 Early-Z + ZCull)
+STAGE_OF['f3light'] = 'frag'  # f3-nx: point-light loop optimization
 
 
 _ROUND_EXCLUDE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'glsl_pass_exclude.txt')

@@ -24,7 +24,24 @@ float4 main(PSInput input) : SV_Target0
     // computed from a float read zero (black) there (the SA2 port's finding).
     // sasrt-nx (2026-11-08, sasrt_gpu_identity_ramp), this renderer's 1024-entry form: 1 = an identity ramp: the texel
     // its lookup would load, level(v) = round(v * 255 / 1023) as present.cpp makes the texels, computed instead.
-    const uint ramp = asuint(g_Push.param1);
+    const uint ramp_packed = asuint(g_Push.param1);
+    const uint ramp = ramp_packed & 0xFFFFFFu;
+    const uint clarity = ramp_packed >> 24;
+    if (clarity > 0u)
+    {
+        const float greenCut = (clarity >= 2u) ? 0.042 : 0.020;
+        const float blueLift = (clarity >= 2u) ? 0.028 : 0.014;
+        color.g *= (1.0 - greenCut);
+        color.b = saturate(color.b * (1.0 + blueLift));
+        const float contrastAmt = (clarity >= 2u) ? 0.22 : 0.11;
+        const float3 sCurve = color.rgb * color.rgb * (3.0 - 2.0 * color.rgb);
+        color.rgb = lerp(color.rgb, sCurve, contrastAmt);
+        if (clarity >= 2u)
+        {
+            const float l = dot(color.rgb, float3(0.299, 0.587, 0.114));
+            color.rgb = saturate(lerp(float3(l, l, l), color.rgb, 1.08));
+        }
+    }
     if (ramp == 1u)
     {
         const uint3 v = uint3(round(saturate(color.rgb) * 1023.0));

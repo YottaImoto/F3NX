@@ -13,6 +13,7 @@
 #include <rex/filesystem/devices/host_path_entry.h>
 #include <rex/filesystem/devices/host_path_file.h>
 #include <rex/filesystem/cache_id_rule.h>  // port 533 (tested)
+#include "f3_ini_patch.h"
 #include "startup_trace.h"
 
 #include <algorithm>
@@ -44,6 +45,11 @@
  */
 REXCVAR_DEFINE_INT32(masseffect_io_window_kb, 256, "Filesystem",
                      "Read-ahead per file, in KB (0 = off). Read-only data only.");
+
+REXCVAR_DEFINE_INT32(f3_render_distance_percent, 100, "Graphics",
+                     "Scale Fallout.ini LOD and grass distances on restart (50-125, 100 = stock).")
+    .range(50, 125)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DEFINE_BOOL(fnv_io_stream_reuse, true, "Filesystem",
                     "Reuse XMA window tails and group small read-only Fallout BSA reads.");
@@ -773,6 +779,23 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
   const bool wants_write =
       (file_access & (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
                       FileAccess::kFileAppendData | FileAccess::kGenericAll)) != 0;
+  // Virtual in-place Fallout.ini LOD/grass scaling (leaves Fallout.ini on SD untouched).
+  if (file_handle_ && entry && entry->is_read_only() && !wants_write &&
+      entry->parent() && !entry->parent()->parent() &&
+      rex::string::compare_case(entry->name().c_str(), "Fallout.ini") == 0 &&
+      entry->size() && entry->size() <= 256 * 1024) {
+    const int distance = REXCVAR_GET(f3_render_distance_percent);
+    if (distance != 100) {
+      std::vector<uint8_t> ini(entry->size());
+      size_t n = 0;
+      if (file_handle_->Read(0, ini.data(), ini.size(), &n) && n == ini.size() &&
+          f3_ini_patch::Apply(ini, distance)) {
+        window_ = std::move(ini);
+        f3_ini_view_ = true;
+        return;
+      }
+    }
+  }
   /*
    * The RAM cache, with the same conditions as the window except that it has its own cvar. The id
    * is requested once, at open time, so the path map is not touched on every read.
@@ -818,8 +841,12 @@ HostPathFile::HostPathFile(uint32_t file_access, HostPathEntry* entry,
       active_window_ = true;
       counted_window_ = true;
       const auto& name = entry->name();
-      share_xma_window_ = cache_id_ && name.size() >= 4 &&
-                          rex::string::compare_case(name.c_str() + name.size() - 4, ".xma") == 0;
+      // Share the 256 KB read-ahead window with the range cache for all read-only files except
+      // linear-streaming Bink movies (.bik): this prevents <= 64 KB reads of .esm/.esp/DLC files
+      // from bypassing SearchRange() and hitting SD as SLOW (REREAD) stalls.
+      const bool is_bink = name.size() >= 4 &&
+                           rex::string::compare_case(name.c_str() + name.size() - 4, ".bik") == 0;
+      share_xma_window_ = cache_id_ && !is_bink;
     } else {
       g_live_windows.fetch_sub(1, std::memory_order_relaxed);
     }
@@ -1035,6 +1062,10 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   }
 
   const size_t request = buffer.size();
+  if (f3_ini_view_) {
+    *out_bytes_read = f3_ini_patch::Read(window_, byte_offset, buffer);
+    return X_STATUS_SUCCESS;
+  }
   // Records the read (record mode) or serves it from the preload store (preload mode).
   if (trace_tag_ && startup_trace::OnRead(trace_tag_, byte_offset, buffer, out_bytes_read)) {
     if (startup_trace::VerifyEnabled()) {

@@ -1188,12 +1188,11 @@ if(REXGLUE_PLATFORM_SWITCH)
     # 2026-11-24 (the user: "make nro 1.0.2"): version 1.0.2, the H.265 / Opus / LZ4-ZXC media, the installer's VFS
     # index, the DLC read in place and the collection screen's tile fix.
     # f3-nx 1.0.3: the physics fix (a hot copy of sub_82A6BBA0 stored a stale vector: tools/ssasr_native_gen.py).
-    # f3-nx 1.0.4: AMD FSR 1 upscaling, pre-HUD FXAA 3.11/CAS/Clarity, soft actor shadows, direct gyroscope aiming,
-    # reorganized settings menu, FNV-NX v1.2 storage/GPU/audio optimizations, and water stencil corruption fix.
+    # f3-nx 1.0.5: PGO+LTO, Early-Z 1410 + cave shader opt, 5-tap Catmull-Rom upscaler, 0 ms Clarity, render distance, CRT icon.
     rexglue_switch_add_nro(renut
         NAME "${RENUT_GAME_NAME}"  # port 193: set once, above
         AUTHOR "YottaImoto"  # f3-nx 1.0.0
-        VERSION "1.0.4"
+        VERSION "1.0.5"
         ${RENUT_ICON_ARG})
 endif()
 

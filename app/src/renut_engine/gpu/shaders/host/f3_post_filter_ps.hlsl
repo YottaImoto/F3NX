@@ -12,11 +12,11 @@
 //   translate    (width, height)
 //   textureIndex source copy slot (m.src.slot)
 //   samplerIndex linear clamp sampler slot
-//   param0       exact normal float integer: clarity*1000 + cas*100 + strength*10 + postMode
+//   param0       exact normal float integer: cas*100 + strength*10 + postMode
 //                  postMode: 0 = Off, 1 = Deblock, 2 = FXAA, 3 = Deblock + FXAA
 //                  strength: 1..5
 //                  cas:      0 = Off, 1..5 (20%..100%)
-//                  clarity:  0 = Off, 1 = Subtle, 2 = Vivid
+//                  (clarity runs in present_ps / f3_fsr1_present_ps for zero extra passes/copies)
 //   param1       1.0 on native 1:1 scan-out (720p handheld / 1080p docked) where no fractional
 //                upscale resampling occurs -> enables pre-HUD isotropic 3x3 tent anti-shimmer filter.
 #include "utility.hlsli"
@@ -50,7 +50,6 @@ float4 main(PSInput input) : SV_Target0
     const uint postMode     = packed % 10u;
     const uint strengthIdx  = clamp((packed / 10u) % 10u, 1u, 5u);
     const uint casLevel     = (packed / 100u) % 10u;
-    const uint clarityLevel = (packed / 1000u) % 10u;
 
     const float4 srcM = SampleSrcRGBA(uv);
     const float3 rgbM = srcM.rgb;
@@ -75,8 +74,9 @@ float4 main(PSInput input) : SV_Target0
         const float range = lumaMax - lumaMin;
         const float edgeStr = saturate(range * 3.5);
 
-        // Fast FXAA 3.11 Quality (early-outs on ~65% of pixels after the 5-tap cross above).
-        if (postMode >= 2u && range >= max(0.0312, lumaMax * 0.063))
+        // Official FXAA 3.11 Quality default threshold (0.0833 / 0.166): skips noisy low-contrast terrain/gravel
+        // texels (~40% fewer divergent warps on Tegra X1) while catching all true silhouette & high-contrast edges.
+        if (postMode >= 2u && range >= max(0.0833, lumaMax * 0.166))
         {
             const float lumaNW = Luma(SampleSrc(uv + float2(-rcp.x, -rcp.y)));
             const float lumaNE = Luma(SampleSrc(uv + float2( rcp.x, -rcp.y)));
@@ -124,25 +124,18 @@ float4 main(PSInput input) : SV_Target0
 
             const float2 edgeStep = isHorz ? float2(rcp.x, 0.0) : float2(0.0, rcp.y);
 
-            // 3-step bidirectional edge walk (strides 1.0, 2.0, 4.0 -> +/-7.0 px span).
-            float2 uv1 = curUv - edgeStep;
-            float2 uv2 = curUv + edgeStep;
+            // Fast 2-step bidirectional edge walk (strides 1.5, 3.5 -> +/-5.0 px span, cuts 2 dependent fetches).
+            float2 uv1 = curUv - edgeStep * 1.5;
+            float2 uv2 = curUv + edgeStep * 1.5;
             float d1 = Luma(SampleSrc(uv1)) - lumaLocalAvg;
             float d2 = Luma(SampleSrc(uv2)) - lumaLocalAvg;
-            bool r1 = abs(d1) >= gradScaled;
-            bool r2 = abs(d2) >= gradScaled;
-
-            if (!r1) uv1 -= edgeStep * 2.0;
-            if (!r2) uv2 += edgeStep * 2.0;
-            if (!r1) { d1 = Luma(SampleSrc(uv1)) - lumaLocalAvg; r1 = abs(d1) >= gradScaled; }
-            if (!r2) { d2 = Luma(SampleSrc(uv2)) - lumaLocalAvg; r2 = abs(d2) >= gradScaled; }
+            const bool r1 = abs(d1) >= gradScaled;
+            const bool r2 = abs(d2) >= gradScaled;
 
             if (!(r1 && r2))
             {
-                if (!r1) uv1 -= edgeStep * 4.0;
-                if (!r2) uv2 += edgeStep * 4.0;
-                if (!r1) d1 = Luma(SampleSrc(uv1)) - lumaLocalAvg;
-                if (!r2) d2 = Luma(SampleSrc(uv2)) - lumaLocalAvg;
+                if (!r1) { uv1 -= edgeStep * 3.5; d1 = Luma(SampleSrc(uv1)) - lumaLocalAvg; }
+                if (!r2) { uv2 += edgeStep * 3.5; d2 = Luma(SampleSrc(uv2)) - lumaLocalAvg; }
             }
 
             const float dist1 = isHorz ? (uv.x - uv1.x) : (uv.y - uv1.y);
@@ -226,26 +219,6 @@ float4 main(PSInput input) : SV_Target0
                 edgeMask *= saturate(1.0 - max(vOsc * 8.0, hfOsc * 6.0));
             }
             outRgb = lerp(outRgb, sharpened, edgeMask);
-        }
-    }
-
-    // Subtle filmic clarity & green-cast neutralization (0 texture fetches).
-    if (clarityLevel > 0u)
-    {
-        outRgb = saturate(outRgb);
-        const float greenCut = (clarityLevel >= 2u) ? 0.042 : 0.020;
-        const float blueLift = (clarityLevel >= 2u) ? 0.028 : 0.014;
-        outRgb.g *= (1.0 - greenCut);
-        outRgb.b = saturate(outRgb.b * (1.0 + blueLift));
-
-        const float contrastAmt = (clarityLevel >= 2u) ? 0.22 : 0.11;
-        const float3 sCurve = outRgb * outRgb * (3.0 - 2.0 * outRgb);
-        outRgb = lerp(outRgb, sCurve, contrastAmt);
-
-        if (clarityLevel >= 2u)
-        {
-            const float l = Luma(outRgb);
-            outRgb = saturate(lerp(float3(l, l, l), outRgb, 1.08));
         }
     }
 

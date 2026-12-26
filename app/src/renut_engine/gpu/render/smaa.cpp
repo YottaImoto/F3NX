@@ -155,13 +155,14 @@ struct SmaaSet {
   uint32_t width = 0, height = 0;
   plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
   PassTexture src, edges, weights, mask;
-  std::unique_ptr<plume::RenderFramebuffer> edge_framebuffer, weights_framebuffer;
+  std::unique_ptr<plume::RenderFramebuffer> edge_framebuffer, weights_framebuffer, src_copy_framebuffer;
   bool MatchesSource(uint32_t w, uint32_t h, plume::RenderFormat f) const {
     return width == w && height == h && format == f && src.texture;
   }
   void Release() {
     edge_framebuffer.reset();
     weights_framebuffer.reset();
+    src_copy_framebuffer.reset();
     src.Release();
     edges.Release();
     weights.Release();
@@ -180,7 +181,7 @@ struct Smaa : SmaaSet {
   bool edge_quad = false;
   std::unique_ptr<plume::RenderShader> edge_ps_plain;
   std::unique_ptr<plume::RenderPipeline> weights_pipeline[2];
-  PipelineMap edge_pipelines, blend_pipelines, post_filter_pipelines;
+  PipelineMap edge_pipelines, blend_pipelines, post_filter_pipelines, copy_pipelines;
   PassTexture area, search;
   bool lookup_uploaded = false;
   // The blend pass's framebuffer: the target with the mask, for the surface and generation it was made for.
@@ -409,6 +410,7 @@ bool PrepareSource(VideoState &s, HostSurface *surface, uint32_t width, uint32_t
     }
   }
   if (!m.MatchesSource(width, height, surface->format)) {
+    m.src_copy_framebuffer.reset();
     bool ready = MakeTexture(s, m.src, width, height, surface->format, "renut post source");
     if (!ready && m.spare.src.texture) {
       m.spare.Release();
@@ -443,6 +445,13 @@ bool PreparePost(VideoState &s, HostSurface *surface) {
     pipeline = MakePipeline(s, m.post_filter_ps.get(), &surface->format, 1, false, DepthUse::None, "f3 post filter");
   if (!m.post_target_framebuffer)
     m.post_target_framebuffer = MakeFramebuffer(s, {surface->texture.get()}, nullptr);
+  if (!m.src_copy_framebuffer && m.src.texture)
+    m.src_copy_framebuffer = MakeFramebuffer(s, {m.src.texture.get()}, nullptr);
+  if (s.resolve_unit_ps) {
+    auto &copy_pipe = m.copy_pipelines[uint32_t(surface->format)];
+    if (!copy_pipe)
+      copy_pipe = MakePipeline(s, s.resolve_unit_ps.get(), &surface->format, 1, false, DepthUse::None, "f3 post copy");
+  }
   return pipeline && m.post_target_framebuffer;
 }
 
@@ -681,8 +690,8 @@ void WriteCompare(uint64_t frame) {
 }  // namespace
 
 bool SmaaAfterPs(uint64_t ps_hash) {
-  const bool want_post = (REXCVAR_GET(f3_post_filter) > 0) || (REXCVAR_GET(f3_cas_sharpness) > 0) ||
-                         (REXCVAR_GET(f3_clarity) > 0);
+  // f3_clarity now runs in present_ps / f3_fsr1_present_ps for zero extra passes, copies, or barriers.
+  const bool want_post = (REXCVAR_GET(f3_post_filter) > 0) || (REXCVAR_GET(f3_cas_sharpness) > 0);
   const bool want = (banjo::renut_gpu::SmaaOn() && !g_smaa.failed) || want_post;
   return want && (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
 }
@@ -744,15 +753,14 @@ bool SmaaRunLocked(HostSurface *surface) {
   const bool want_smaa = banjo::renut_gpu::SmaaOn() && !m.failed;
   const uint32_t post_mode = uint32_t(std::clamp(int(REXCVAR_GET(f3_post_filter)), 0, 3));
   const uint32_t cas_level = uint32_t(std::clamp(int(REXCVAR_GET(f3_cas_sharpness)), 0, 5));
-  const uint32_t clarity_level = uint32_t(std::clamp(int(REXCVAR_GET(f3_clarity)), 0, 2));
+  const bool want_post = post_mode > 0 || cas_level > 0;
   const uint32_t fallback_h =
       uint32_t(banjo::renut_gpu::ConsoleModeDocked() ? banjo::renut_gpu::DisplayHeightDocked() : 720);
   const uint32_t out_w = (s.swap_chain && s.swap_chain->getWidth()) ? s.swap_chain->getWidth() : (fallback_h * 16u) / 9u;
   const uint32_t out_h = (s.swap_chain && s.swap_chain->getHeight()) ? s.swap_chain->getHeight() : fallback_h;
   // Detect any 1:1 native scan-out (720p handheld, 1080p docked, etc.) where present.cpp bypasses FSR 1 / bilinear.
   const bool native_scanout = out_w > 0 && out_h > 0 && width >= out_w && height >= out_h;
-  const bool any_wanted = want_smaa || post_mode > 0 || cas_level > 0 || clarity_level > 0;
-  if (!any_wanted)
+  if (!want_smaa && !want_post)
     return false;
   if (!PrepareSource(s, surface, width, height)) {
     static uint32_t failures = 0;
@@ -761,11 +769,10 @@ bool SmaaRunLocked(HostSurface *surface) {
     return false;
   }
   const bool ready = want_smaa && PrepareSmaa(s, surface, width, height);
-  const uint32_t surface_slot = ready ? SurfaceSampleSlotLocked(surface) : kInvalidDescriptor;
-  const bool do_smaa = ready && surface_slot != kInvalidDescriptor;
   const uint32_t key = uint32_t(surface->format);
-  const bool want_post = post_mode > 0 || cas_level > 0 || clarity_level > 0;
   const bool do_post = want_post && PreparePost(s, surface);
+  const uint32_t surface_slot = (ready || do_post) ? SurfaceSampleSlotLocked(surface) : kInvalidDescriptor;
+  const bool do_smaa = ready && surface_slot != kInvalidDescriptor;
   if (want_post && !do_post) {
     static uint32_t failures = 0;
     if (failures++ < 8)
@@ -868,30 +875,42 @@ bool SmaaRunLocked(HostSurface *surface) {
     }
   }
 
-  // f3-nx: single-pass pre-HUD post-process filter (FXAA 3.11 / Deblock / FidelityFX CAS / Clarity) before HUD.
+  // f3-nx: single-pass pre-HUD post-process filter (FXAA 3.11 / Deblock / FidelityFX CAS) before HUD.
+  // Use a 3D-engine texel copy (resolve_unit_ps) when available so Deko3D stays on DkBarrier_Fragments instead of
+  // issuing two full GPU-draining DkBarrier_Full stalls around the async Copy Engine.
   if (do_post) {
     gpu_profile::Mark(s, kPostLabel);
-    cmd->setFramebuffer(nullptr);
-    b.Add(surface, plume::RenderTextureLayout::COPY_SOURCE);
-    b.Add(m.src, plume::RenderTextureLayout::COPY_DEST);
-    b.Record(cmd, plume::RenderBarrierStage::COPY);
-    const plume::RenderBox box(0, 0, int32_t(width), int32_t(height));
-    cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(m.src.texture.get(), 0, 0),
-                           plume::RenderTextureCopyLocation::Subresource(surface->texture.get(), 0, 0), 0, 0, 0, &box);
-    b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
-    b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
-    // CRITICAL (Deko3D): copyTextureRegion runs on the asynchronous Copy Engine, so transitioning out of
-    // COPY_SOURCE/COPY_DEST MUST pass RenderBarrierStage::COPY (emitting DkBarrier_Full + image cache invalidate);
-    // RenderBarrierStage::GRAPHICS emits DkBarrier_Fragments which does NOT wait for the Copy Engine, causing
-    // mid-frame horizontal tearing and tile corruption when f3_post_filter_ps races with dkCmdBufCopyImage.
-    b.Record(cmd, plume::RenderBarrierStage::COPY);
-    cmd->setGraphicsPipelineLayout(s.utility_layout.get());
-    cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
-    cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+    auto copy_it = m.copy_pipelines.find(key);
+    plume::RenderPipeline *copy_pipe = (copy_it != m.copy_pipelines.end()) ? copy_it->second.get() : nullptr;
+    if (copy_pipe && m.src_copy_framebuffer && surface_slot != kInvalidDescriptor) {
+      b.Add(surface, plume::RenderTextureLayout::SHADER_READ);
+      b.Add(m.src, plume::RenderTextureLayout::COLOR_WRITE);
+      b.Record(cmd);
+      UtilityPush copy_push{};
+      copy_push.texture_index = surface_slot;
+      Draw(cmd, m.src_copy_framebuffer.get(), copy_pipe, copy_push, width, height);
+      b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
+      b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
+      b.Record(cmd);
+    } else {
+      cmd->setFramebuffer(nullptr);
+      b.Add(surface, plume::RenderTextureLayout::COPY_SOURCE);
+      b.Add(m.src, plume::RenderTextureLayout::COPY_DEST);
+      b.Record(cmd, plume::RenderBarrierStage::COPY);
+      const plume::RenderBox box(0, 0, int32_t(width), int32_t(height));
+      cmd->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(m.src.texture.get(), 0, 0),
+                             plume::RenderTextureCopyLocation::Subresource(surface->texture.get(), 0, 0), 0, 0, 0, &box);
+      b.Add(m.src, plume::RenderTextureLayout::SHADER_READ);
+      b.Add(surface, plume::RenderTextureLayout::COLOR_WRITE);
+      b.Record(cmd, plume::RenderBarrierStage::COPY);
+      cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+      cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+      cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+    }
     const uint32_t strength_idx = uint32_t(std::clamp(int(REXCVAR_GET(f3_post_filter_strength)), 1, 5));
     // Pack as an exact normal IEEE-754 integer float (never subnormal!) so Tegra X1 FTZ never flushes it to 0.
-    // Digits: clarity * 1000 + cas * 100 + strength * 10 + mode (range 10..2553).
-    const uint32_t packed = post_mode + strength_idx * 10u + cas_level * 100u + clarity_level * 1000u;
+    // Digits: cas * 100 + strength * 10 + mode (range 10..553; clarity now runs in present for 0 ms).
+    const uint32_t packed = post_mode + strength_idx * 10u + cas_level * 100u;
     UtilityPush post = base;
     post.texture_index = m.src.slot;
     post.sampler_index = kLinearClampSamplerSlot;

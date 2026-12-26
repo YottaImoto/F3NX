@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" width="144" alt="F3NX Icon" />
+
 # F3NX
 
 ### Xbox 360 static recompilation of Fallout 3 for Nintendo Switch
@@ -11,7 +13,7 @@ deko3d.
 ![Switch](https://img.shields.io/badge/Nintendo%20Switch-homebrew-E60012?logo=nintendoswitch&logoColor=white)
 ![Xbox 360](https://img.shields.io/badge/Xbox%20360-recompiled-107C10?logo=xbox&logoColor=white)
 ![deko3d](https://img.shields.io/badge/GPU-deko3d-5C2D91)
-![Version](https://img.shields.io/badge/version-1.0.4-blue)
+![Version](https://img.shields.io/badge/version-1.0.5-blue)
 ![Status](https://img.shields.io/badge/status-playable-brightgreen)
 
 [Features](#-features) · [Status](#-status) · [Performance](#-performance) · [Your copy of the game](#-your-copy-of-the-game) · [Installing](#-installing) · [Controls](#-controls) · [Building](#%EF%B8%8F-building) · [Credits](#-credits) · [Legal](#%EF%B8%8F-legal)
@@ -26,16 +28,19 @@ deko3d.
 
 ## ✨ Features
 
-- **Native code**: the retail executable (`default.xex`) recompiled to AArch64 with ReXGlue on its Switch SDK
-  (devkitA64, libnx), LTO build.
+- **Native code (PGO + LTO)**: the retail executable (`default.xex`) recompiled to AArch64 with ReXGlue on its Switch
+  SDK (devkitA64, libnx), built with Profile-Guided Optimization (PGO), Link-Time Optimization (LTO), and in-place
+  native hot functions.
 - **Native renderer**: the game's Direct3D calls drawn by Renut on **deko3d**, the Switch's low-level GPU API, with
-  every Xenos shader translated ahead of time and a prebuilt cache of shader variants (no compile stutter).
-- **AMD FSR 1 & post-processing**: 12-tap AMD FidelityFX Super Resolution 1 (EASU) upscaling, single-pass pre-HUD
-  FXAA 3.11 + Deblock + AMD FidelityFX CAS + Clarity/tone, optional SMAA, and linear filtering for soft actor shadows —
-  all configurable live in the port's Display menu.
-- **Dynamic resolution**: 540–684p handheld (upscaled to 720p via FSR 1), 720–900p docked (upscaled to 1080p via FSR 1),
-  lowered within half a second when the GPU cannot hold 30 fps and raised smoothly when it has room, with resolution
-  frozen while 2D menus/Pip-Boy/dialogue are open to avoid shimmer spikes.
+  every Xenos shader translated ahead of time (including hardware Early-Z/ZCull specialization and Gamebryo point-light
+  shader optimizations) and a prebuilt cache of shader variants (0 blocking compiles in gameplay).
+- **Upscaling & post-processing**: fast 5-tap Catmull-Rom upscaling with anti-ringing clamp, single-pass 3D-copy
+  pre-HUD FXAA 3.11 + Deblock + AMD FidelityFX CAS, zero-cost scan-out Clarity/tone, optional SMAA, linear filtering
+  for soft actor shadows, and virtual `Fallout.ini` render distance scaling (`50–125%`) — all configurable in the
+  port's Display menu.
+- **Dynamic resolution**: 540–684p handheld (upscaled to 720p), 720–900p docked (upscaled to 1080p), lowered within
+  half a second when the GPU cannot hold 30 fps and raised smoothly when it has room, with resolution frozen while 2D
+  menus/Pip-Boy/dialogue are open to avoid shimmer spikes.
 - **Direct gyroscope aiming**: native Switch SixAxis gyroscope support injected directly into the game's camera
   radians — active while holding ZL (aim) or always on, with configurable sensitivity, horizontal axis (Auto / Yaw /
   Roll), and X/Y inversion in the port's Controls menu.
@@ -51,8 +56,9 @@ deko3d.
   menu, the crash at New Game, and Switch software keyboard presentation handling.
 - **Thread layout for three cores**: the game's main thread on a core of its own, the renderer on another, physics,
   streaming and audio on the third (all in `f3nx.toml`).
-- **Build check**: at start the port checks that your `default.xex` is the build it was recompiled from and says so on
-  screen otherwise, instead of crashing later.
+- **Build & files check**: at start the port checks that `default.xex` is the supported build and that required files
+  (`Fallout.ini`, `Data/`) are present in `game_root/`, showing a clear on-screen error message otherwise instead of
+  crashing later.
 - **Disc-only dumps**: the disc's own `default.xex` (version 1) is turned into title update 3's at start, so a dump of
   the disc alone works without the update.
 
@@ -64,19 +70,20 @@ deko3d.
 | Gameplay | ✅ Playable: the Capital Wasteland, Megaton, VATS, gyroscope aiming, saves (with thumbnails) and loads |
 | Rendering | ✅ Correct picture: faces, hair, water, soft actor shadows, FSR 1 + FXAA 3.11 + CAS |
 | Audio and music | ✅ Works; smooth playback with stall recovery; title music stops where it should |
-| Performance | ✅ Locked ~30 fps outdoors and in Megaton; dynamic resolution keeps frame pacing smooth |
+| Performance | ✅ Locked ~30 fps in Capital Wasteland, Megaton, caves and interiors at handheld stock CPU (`1% low 25–28.5 fps`) |
 | Loading | ✅ Fast loads and location transitions (192 MB BSA range cache + STFS read-ahead) |
 | DLC | ✅ The five DLC load from their packages, their quests start |
 | Title update | ✅ Built in: the disc's own executable is converted to title update 3's at start (see below) |
 
 ## 🚀 Performance
 
-Handheld, CPU 1020–1224 MHz, GPU 768 MHz, memory 1600 MHz:
+Measured on a real Mariko Nintendo Switch in handheld mode (stock CPU **1020 MHz**, GPU **460.8 MHz**, memory **1600 MHz**):
 
-| Scene | fps |
-| --- | --- |
-| Outdoors, Megaton | ~30 |
-| Dense interiors (e.g. Craterside Supply) | ~20 |
+| Scene | Average FPS | 1% Low | GPU frame time |
+| --- | --- | --- | --- |
+| Capital Wasteland (outdoors) | **30.0** | **25.5–28.0** | 25.6–30.1 ms |
+| Megaton | **29.9–30.0** | **25.2–28.5** | 25.8–29.9 ms |
+| Caves & interiors (e.g. Hamilton's Hideaway) | **30.0** | **26.2–27.5** | 25.6–28.8 ms |
 
 ## 💿 Your copy of the game
 
@@ -104,7 +111,7 @@ different build will most likely crash).
 
 You need a Switch with custom firmware (Atmosphère) and the homebrew menu.
 
-1. Download `F3NX-1.0.4.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
+1. Download `F3NX-1.0.5.zip` from [Releases](../../releases/latest) and extract it to the root of the SD card. It holds
    `switch/f3nx/` with `f3nx.nro`, `f3nx.toml` (the settings, optional: the same ones are built into the NRO) and the
    shader caches `deko3d_shaders.bin`, `deko3d_shaders.bin.idx` and `pipeline_list.bin`.
 2. Copy the game files from your Xbox 360 copy (`default.xex`, `Fallout.ini`, and the `Data` folder — everything from
@@ -172,8 +179,8 @@ techniques are described in [docs/](docs/) ([docs/renut-base-README.md](docs/ren
   port with no affiliation.
 - **[CypherNoodle](https://github.com/CypherNoodle/FNV-NX)** — author of the *Fallout: New Vegas* Switch port
   ([FNV-NX](https://github.com/CypherNoodle/FNV-NX)). Huge thanks for the Gamebryo engine fixes (faces and hair,
-  textures, UI scale, Switch software keyboard presentation) and for the AMD FSR 1 (EASU) integration and v1.2
-  optimizations adapted into F3NX 1.0.4 (BSA range-cache sub-reads, STFS DLC read-ahead, GPU resolve/sampler/DRS
+  textures, UI scale, Switch software keyboard presentation), AMD FSR 1 / v1.2–v1.3 optimizations adapted into F3NX
+  (BSA range-cache sub-reads, STFS DLC read-ahead, virtual `Fallout.ini` render distance scaling, GPU resolve/sampler/DRS
   optimizations, batched XMA decoding, and Switch audio underrun recovery), as well as paving the way for Bethesda games
   on Switch.
 - **[ChanseyIsTheBest](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base)** — `renut_nx_ultimate_base` and the

@@ -12,6 +12,7 @@
 #include "f3_image_fingerprint.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -97,11 +98,45 @@ XexInfo ReadXexInfo(const fs::path &path) {
   std::_Exit(1);
 }
 
-}  // namespace
+bool HasEntryCaseInsensitive(const fs::path &dir, const char *target_lower, bool want_dir) {
+  std::error_code ec;
+  fs::directory_iterator it(dir, ec);
+  if (ec) return false;
+  for (const auto &entry : it) {
+    std::string name = entry.path().filename().string();
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name != target_lower) continue;
+    std::error_code type_ec;
+    if (want_dir ? entry.is_directory(type_ec) : entry.is_regular_file(type_ec)) return true;
+  }
+  return false;
+}
 
-void Verify(rex::Runtime *runtime) {
-  if (!REXCVAR_GET(f3_image_check) || !runtime || !runtime->memory()) return;
-  const fs::path root = runtime->game_data_root();
+void CheckGameRootFiles(const fs::path &root) {
+  std::error_code ec;
+  if (root.empty() || !fs::is_directory(root, ec)) return;
+
+  const bool has_ini = HasEntryCaseInsensitive(root, "fallout.ini", /*want_dir=*/false);
+  const bool has_data = HasEntryCaseInsensitive(root, "data", /*want_dir=*/true);
+  if (has_ini && has_data) return;
+
+  std::string screen;
+  if (!has_ini && !has_data) {
+    screen = "Fallout 3 (f3-nx): Fallout.ini and the Data folder are missing from game_root/. Copy default.xex, "
+             "Fallout.ini, and the Data folder from the root of your Xbox 360 disc into sdmc:/switch/f3nx/game_root/.";
+  } else if (!has_ini) {
+    screen = "Fallout 3 (f3-nx): Fallout.ini is missing from game_root/. Without it, Fallout 3 fails with a disc "
+             "read error. Copy Fallout.ini from the root of your Xbox 360 disc next to default.xex in "
+             "sdmc:/switch/f3nx/game_root/.";
+  } else {
+    screen = "Fallout 3 (f3-nx): the Data folder is missing from game_root/. Copy the Data folder from the root of "
+             "your Xbox 360 disc next to default.xex in sdmc:/switch/f3nx/game_root/.";
+  }
+  Refuse(screen, fmt::format("Checked game_root path: {}", root.string()));
+}
+
+void VerifyXexImage(rex::Runtime *runtime, const fs::path &root) {
   std::error_code ec;
   const bool has_patch = !root.empty() && fs::exists(root / "default.xexp", ec);
   const XexInfo xex = ReadXexInfo(root / "default.xex");
@@ -153,6 +188,17 @@ void Verify(rex::Runtime *runtime) {
   Refuse(screen, fmt::format("{}; {} of {} code blocks differ (first at {:08X}). To start anyway: "
                              "f3_image_check = false in f3nx.toml (it will most likely crash).",
                              which, differ, kCount, fp::kCodeBegin + uint32_t(first) * fp::kBlock));
+}
+
+}  // namespace
+
+void Verify(rex::Runtime *runtime) {
+  if (!runtime || !runtime->memory()) return;
+  const fs::path root = runtime->game_data_root();
+  if (REXCVAR_GET(f3_image_check)) {
+    VerifyXexImage(runtime, root);
+  }
+  CheckGameRootFiles(root);
 }
 
 }  // namespace f3::image_check

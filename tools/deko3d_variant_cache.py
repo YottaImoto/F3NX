@@ -548,6 +548,8 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
                     spec[1404 + b] = 1
         if sw[35] & 2:  # ssasr-nx (2026-12-01, ssasr_gpu_flt_max_neg): constant 1403, both stages
             spec[1403] = 1
+        if ps and sw[35] & 256:  # f3-nx: constant 1410 (c3.x >= 1.0 -> Early-Z + ZCull)
+            spec[1410] = 1
         if vs and sw[35] & 1:  # ssasr-nx (2026-11-30, ssasr_gpu_base_index_spec): constant 1377
             spec[1377] = 1
         if vs:  # ssasr-nx (2026-11-30, the shader census): bound fetch k's word (1361 + k), types 4-15 (1380 + k)
@@ -581,6 +583,8 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS, primary_only=False):
             if vs:
                 spec[1377] = 1
         out.append((hashes, spec))
+        if ps and 1410 not in spec:  # f3-nx: precompile Early-Z (1410=1) variant for the 21 fade-discard shaders
+            out.append((hashes, {**spec, 1410: 1}))
         if primary_only:
             continue
         if no_clip:

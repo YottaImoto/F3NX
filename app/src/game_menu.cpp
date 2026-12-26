@@ -528,6 +528,17 @@ CategoryTabs MakeCategorySettings(const std::string& file) {
             {C(Tr(C_ON), "false", "false"), C(Tr(C_OFF), "true", "true")}, 0,
             ru ? "Линейная фильтрация теней персонажей (убирает квадратные края теней без потери FPS). Нужен перезапуск."
                : "Linear filtering on actor shadow maps (smooths blocky shadow edges at zero FPS cost). Restart to apply.");
+  {
+    std::vector<Choice> dist;
+    for (int p = 50; p <= 125; p += 5) {
+      const std::string s = std::to_string(p);
+      dist.push_back(C(s + "%", s, s));
+    }
+    append_to(out.display, ru ? "Дальность прорисовки" : "Render distance", "f3_render_distance_percent", true,
+              std::move(dist), 10,
+              ru ? "Масштаб дальности LOD и травы из Fallout.ini (100% — оригинал, 70-85% даёт запас FPS на улице). Нужен перезапуск."
+                 : "Scales Fallout.ini LOD and grass draw distances without modifying the file (100% = stock). Restart to apply.");
+  }
 
   // ---- Tab 1: Controls (Управление) ----
   append_to(out.controls, ru ? "Гироскоп" : "Gyroscope", "f3_gyro_mode", false,

@@ -149,6 +149,7 @@ class HostPathFile : public File {
   uint32_t window_hits_ = 0;
   bool active_window_ = false;
   bool share_xma_window_ = false;
+  bool f3_ini_view_ = false;
   size_t fnv_archive_page_ = 0;
   bool counted_window_ = false;
   // File id inside the RAM cache (0 = this file is not cached). See

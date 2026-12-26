@@ -1,4 +1,4 @@
-# Fallout 3 for Nintendo Switch (F3NX) 1.0.4: player settings.
+# Fallout 3 for Nintendo Switch (F3NX) 1.0.5: player settings.
 # The same settings are built into the NRO (app/katamari_switch.toml); this file next to f3nx.nro overrides them.
 msaa_level_handheld = 1
 msaa_level_docked = 1
@@ -34,6 +34,8 @@ switch_thread_cores = "Main XThread=0x1,renut untile=0x6@2,@8286EFB0=0x6@2,@8285
 # while it streams the new area in; at its own lowest priority (0x3B) the physics and audio on core 2 kept pushing it back.
 switch_thread_priorities = "Main XThread=0x30,@8286EFB0=0x34,@828586A0=0x34"
 switch_yield_backoff_exempt = "Main XThread"
+switch_yield_spin = 16
+switch_guest_stack_mb = 4
 
 # Kernel and audio fast paths (less CPU spent on synchronisation and XMA):
 kernel_critsec_direct_futex = true
@@ -42,6 +44,7 @@ thread_mutant_acquire_fast = true
 audio_xma_kick_without_lock = true
 audio_xma_kick_wake_idle_only = true
 banjo_xma_frame_cache = true
+banjo_xma_frame_cache_mb = 64
 audio_switch_frames_in_queue = 24
 audio_switch_pump_frames = 2
 
@@ -67,6 +70,7 @@ f3_post_filter = 2
 f3_post_filter_strength = 2
 f3_cas_sharpness = 1
 f3_clarity = 2
+f3_render_distance_percent = 100
 
 # Direct camera gyroscope aiming (live in menu -> Controls):
 # mode: 0=Off, 1=ZL Aim, 2=Always; sensitivity: 2..30 (10=100%); axis: 0=Auto, 1=Yaw, 2=Roll.
@@ -91,6 +95,10 @@ fnv_io_bink_read_ahead = true
 # - fnv_deko3d_split_draws = 0 (no extra GPU kicks and fence waits).
 banjo_deko3d_background_compile_share = 20
 fnv_deko3d_split_draws = 0
+renut_deko3d_image_pool_mb = 256
+banjo_renut_upload_trim_frames = 3600
+banjo_renut_stream_cache_mb = 256
+banjo_renut_anisotropy_cap = 4
 
 # Resolution, dynamic: handheld 540-684p (upscaled to 720p via FSR 1 EASU for smooth edges and extra GPU headroom);
 # docked 720-900p shown at 1080p via FSR 1 EASU.
@@ -109,7 +117,7 @@ banjo_renut_dynamic_gpu_ms = 31.0
 sasrt_dynamic_cpu_aware = false
 banjo_renut_dynamic_average_weight = 0.15
 banjo_renut_dynamic_down_s = 0.5
-banjo_renut_dynamic_down_to_room = false
+banjo_renut_dynamic_down_to_room = true
 sasrt_dynamic_up_one_step = true
 sasrt_dynamic_up_room_ms = 3.0
 

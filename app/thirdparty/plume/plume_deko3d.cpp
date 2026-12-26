@@ -3264,7 +3264,7 @@ namespace plume {
         // sasrt-nx (2026-11-08, sasrt_gpu_clip_spec): 929, the user clip distance (written by default; the draws that set
         // the clip slot off ignore it).
         return (id >= 1000 && id <= 1255) || id == 900 || id == 901 || id == 903 || id == 904 || id == 905 || id == 906 ||
-               id == 909 || (id >= 920 && id <= 923) || id == 929;
+               id == 909 || (id >= 920 && id <= 923) || id == 929 || id == 1410;
     }
 
     void Deko3DSetBackgroundThread(bool background) { t_backgroundThread = background; }

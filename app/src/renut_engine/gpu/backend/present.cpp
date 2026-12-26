@@ -46,6 +46,7 @@
 #if defined(__SWITCH__) && defined(PLUME_DEKO3D)
 extern "C" void RexSwitchPerfPresentQuiesce(plume::RenderWindow window);
 #endif
+REXCVAR_DECLARE(int32_t, f3_clarity);
 
 // banjo-nx (2026-10-17, deko3d renderer tests): the captures copy the game's frame texture as it is (4-byte formats only,
 // its channels as BGRA), without the scan-out pass: which of the two a wrong capture comes from.
@@ -419,8 +420,10 @@ ScanOutPlan PlanScanOut(VideoState &s, const PresentImage &image, uint32_t out_w
   // 1) of an 8-bit frame loaded at one to one with no pow: the table made from the same ramp version instead.
   plan.pipeline = s.present_pipeline.get();
   const uint32_t ramp_bits = std::bit_cast<uint32_t>(push.param1);
+  const uint32_t clarity = uint32_t(std::clamp(int(REXCVAR_GET(f3_clarity)), 0, 2));
   // f3-nx: run AMD FSR 1 EASU scan-out reconstruction at ALL resolutions <= display size, including
   // native 1:1 (720p handheld / 1080p docked), before present_lut_pipeline so brightness changes never bypass it.
+  // Clarity/tone also runs here (param0) for zero extra passes, copies, or barriers.
   if (s.present_fsr1_pipeline && banjo::renut_gpu::Fsr1On() && !g_scanout_force_plain &&
       src_w <= out_w && src_h <= out_h && image.width > 0 && image.height > 0 &&
       vp.x == 0.0f && vp.y == 0.0f && vp.width == float(out_w) && vp.height == float(out_h) &&
@@ -432,15 +435,16 @@ ScanOutPlan PlanScanOut(VideoState &s, const PresentImage &image, uint32_t out_w
     push.translate[0] = 1.0f / float(image.width);
     push.translate[1] = 1.0f / float(image.height);
     push.sampler_index = kLinearClampSamplerSlot;
-    const uint32_t packed_src = (src_w & 0xFFFFu) | ((src_h & 0xFFFFu) << 16);
-    push.param0 = std::bit_cast<float>(packed_src);
-  } else if (s.present_lut_pipeline && PresentLutOn() && !g_scanout_force_plain && image.unorm8 &&
+    push.param0 = float(clarity);
+  } else if (clarity == 0u && s.present_lut_pipeline && PresentLutOn() && !g_scanout_force_plain && image.unorm8 &&
              push.sampler_index == UINT32_MAX && push.param0 == 1.0f && ramp_bits > 1u && ramp_bits == g_gamma.slot &&
              g_gamma.lut_version != 0 && g_gamma.lut_version == g_gamma.uploaded &&
              g_gamma.lut_slot != kInvalidDescriptor) {
     plan.pipeline = s.present_lut_pipeline.get();
     push.param1 = std::bit_cast<float>(g_gamma.lut_slot);
     plan.lut = true;
+  } else if (clarity > 0u && !g_scanout_force_plain) {
+    push.param1 = std::bit_cast<float>((ramp_bits & 0xFFFFFFu) | (clarity << 24));
   }
   return plan;
 }
