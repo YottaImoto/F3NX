@@ -10,9 +10,9 @@
 # has 12 GB (+8 GB swap).
 set -euo pipefail
 
-ROOT="/mnt/d/CODE/F3NX/f3-nx"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_HOST="$HOME/f3nx/build-switch-test"
-TOOLS_HOST="$HOME/tools"
+TOOLS_HOST="${F3_TOOLS_DIR:-$HOME/tools}"
 UID_GID="$(id -u):$(id -g)"
 JOBS="${F3_TEST_JOBS:-7}"
 mkdir -p "$BUILD_HOST" "$ROOT/out"

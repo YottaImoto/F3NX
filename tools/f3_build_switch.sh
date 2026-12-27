@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="/mnt/d/CODE/F3NX/f3-nx"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_HOST="$HOME/f3nx/build-switch-lto"
-TOOLS_HOST="$HOME/tools"
+TOOLS_HOST="${F3_TOOLS_DIR:-$HOME/tools}"
 UID_GID="$(id -u):$(id -g)"
 mkdir -p "$BUILD_HOST" "$ROOT/out"
 

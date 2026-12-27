@@ -12,8 +12,8 @@ import sys
 
 HOME = os.path.expanduser('~')
 BUILD = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HOME, 'f3nx', 'build-switch')
-WORK = '/mnt/d/CODE/F3NX/f3-nx'
-TOOLS = os.path.join(HOME, 'tools')
+WORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS = os.environ.get('F3_TOOLS_DIR', os.path.join(HOME, 'tools'))
 GLSLANG = os.path.join(HOME, 'f3nx', 'out', 'glslang', 'StandAlone', 'glslangValidator')
 
 ninja_path = os.path.join(BUILD, 'build.ninja')

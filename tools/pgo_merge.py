@@ -28,11 +28,24 @@ held a stream from another build: both were merged, gcov-tool skipped 383 functi
 should have no "mismatch" line.
 """
 import os
+import shutil
 import subprocess
 import sys
 import time
 
 TOOL = 'C:/devkitPro/devkitA64/bin/aarch64-none-elf-gcov-tool.exe'
+
+
+def find_tool():
+    if os.path.exists(TOOL):
+        return TOOL
+    for candidate in (
+        '/opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcov-tool',
+        shutil.which('aarch64-none-elf-gcov-tool'),
+    ):
+        if candidate and os.path.exists(candidate):
+            return candidate
+    return None
 
 
 def main():
@@ -47,8 +60,10 @@ def main():
         del args[i:i + 2]
     streams = args[0]
     out = os.path.abspath(args[1]) if len(args) > 1 else os.path.join(root, 'pgo')
-    if not os.path.exists(TOOL):
-        sys.exit('gcov-tool not found: ' + TOOL)
+    tool = find_tool()
+    if not tool:
+        sys.exit('gcov-tool not found (checked %s, /opt/devkitpro/devkitA64/bin, PATH); on WSL/Linux use '
+                 '`bash tools/f3_build_switch_pgo.sh merge <streams_dir>`' % TOOL)
     files = sorted(f for f in os.listdir(streams) if f.startswith('banjo_pgo_') and f.endswith('.stream'))
     if not files:
         sys.exit('no banjo_pgo_*.stream in ' + streams)
@@ -74,7 +89,7 @@ def main():
     for f in files:
         path = os.path.join(streams, f)
         print('merging %s (%.1f MB)' % (f, os.path.getsize(path) / 1048576.0), flush=True)
-        r = subprocess.run([TOOL, 'merge-stream', path])
+        r = subprocess.run([tool, 'merge-stream', path])
         if r.returncode:
             sys.exit('gcov-tool merge-stream failed on ' + path)
     count = sum(1 for f in os.listdir(out) if f.endswith('.gcda'))

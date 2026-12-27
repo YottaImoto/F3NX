@@ -165,8 +165,12 @@ Windows with WSL (Ubuntu), Docker with the `devkitpro/devkita64` image, Python 3
 4. Optional, the disc's executable's conversion: put the disc's own `default.xex` (version 1) in `app/assets/` as
    `default_v1.xex` and run `python tools/f3_make_tu3_patch.py` (the `zstandard` and `xxhash` modules, `openssl`). It
    writes `out/f3_tu3_patch.bin`, which the build embeds when it is there.
-5. Build the NRO: `bash tools/f3_build_switch.sh` (LTO) or `tools/f3_build_switch_pgo.sh generate|use` (PGO); the NRO
-   is written to `out/f3nx.nro`.
+5. Build the NRO:
+   - Standard LTO build: `bash tools/f3_build_switch.sh` → `out/f3nx.nro`.
+   - PGO + LTO build (recommended, matches official releases):
+     1. `bash tools/f3_build_switch_pgo.sh generate` → copy `out/f3nx_pgo_capture.nro` to your Switch as `f3nx.nro`, play 2–3 minutes (outdoors, Megaton, interiors/caves, VATS), then press HOME so it writes `switch/f3nx/pgo/banjo_pgo_1.stream`.
+     2. Copy the `pgo/` folder to your PC and merge: `bash tools/f3_build_switch_pgo.sh merge <folder_with_stream>`.
+     3. `bash tools/f3_build_switch_pgo.sh use` → `out/f3nx.nro`.
 
 For another build of the game, its own hooks and addresses would be needed; `tools/f3_image_fingerprint.py` makes the
 start-up check's list (`app/src/f3_image_fingerprint.h`) from the dumped image. The renderer, the SDK and the

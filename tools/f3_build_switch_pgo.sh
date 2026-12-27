@@ -1,16 +1,45 @@
 #!/usr/bin/env bash
 # Build PGO-generate or PGO-use+LTO Switch NRO for Fallout 3 (f3-nx).
 # Usage:
-#   bash tools/f3_build_switch_pgo.sh generate   -> out/f3nx_pgo_capture.nro (non-LTO instrumented)
-#   bash tools/f3_build_switch_pgo.sh use        -> out/f3nx.nro (PGO + LTO optimized)
+#   bash tools/f3_build_switch_pgo.sh generate             -> out/f3nx_pgo_capture.nro (non-LTO instrumented)
+#   bash tools/f3_build_switch_pgo.sh merge <streams_dir>  -> merges banjo_pgo_*.stream into pgo-inplace/*.gcda
+#   bash tools/f3_build_switch_pgo.sh use                  -> out/f3nx.nro (PGO + LTO optimized)
 set -euo pipefail
 
 MODE="${1:-generate}"
-ROOT="/mnt/d/CODE/F3NX/f3-nx"
-TOOLS_HOST="$HOME/tools"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TOOLS_HOST="${F3_TOOLS_DIR:-$HOME/tools}"
 UID_GID="$(id -u):$(id -g)"
 
-if [ "$MODE" = "generate" ]; then
+if [ "$MODE" = "merge" ]; then
+  STREAMS_DIR="${2:-}"
+  if [ -z "$STREAMS_DIR" ] || [ ! -d "$STREAMS_DIR" ]; then
+    echo "Usage: $0 merge <folder_with_banjo_pgo_stream_files>" >&2
+    exit 1
+  fi
+  STREAMS_ABS="$(cd "$STREAMS_DIR" && pwd)"
+  shopt -s nullglob
+  STREAMS=("$STREAMS_ABS"/banjo_pgo_*.stream)
+  shopt -u nullglob
+  if [ "${#STREAMS[@]}" -eq 0 ]; then
+    echo "No banjo_pgo_*.stream files found in $STREAMS_ABS" >&2
+    exit 1
+  fi
+  rm -rf "$ROOT/pgo-inplace"
+  mkdir -p "$ROOT/pgo-inplace"
+  for s in "${STREAMS[@]}"; do
+    base="$(basename "$s")"
+    echo "Merging $base..."
+    docker run --rm --user "$UID_GID" \
+      -v "$ROOT:/work" \
+      -v "$STREAMS_ABS:/streams:ro" \
+      -w /work \
+      devkitpro/devkita64:latest \
+      /opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcov-tool merge-stream "/streams/$base"
+  done
+  python3 "$ROOT/tools/pgo_summary.py" "$ROOT/pgo-inplace" "${#STREAMS[@]}"
+  exit 0
+elif [ "$MODE" = "generate" ]; then
   BUILD_HOST="$HOME/f3nx/build-switch-pgo-gen"
   OUT_NRO="/work/out/f3nx_pgo_capture.nro"
   EXTRA_FLAGS=(-DBANJO_PGO=generate -DBANJO_SWITCH_LTO=OFF)
@@ -19,7 +48,7 @@ elif [ "$MODE" = "use" ]; then
   OUT_NRO="/work/out/f3nx.nro"
   EXTRA_FLAGS=(-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON -DBANJO_SWITCH_LTO_JOBS=6)
 else
-  echo "Usage: $0 [generate|use]" >&2
+  echo "Usage: $0 [generate|merge <streams_dir>|use]" >&2
   exit 1
 fi
 
